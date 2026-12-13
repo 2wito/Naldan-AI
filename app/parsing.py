@@ -152,7 +152,7 @@ def _ocr_file(data: bytes, kind: str, pages: int | None) -> ParsedFile:
     if res.low_confidence_words:
         notes.append(f"{res.low_confidence_words} מילים בביטחון נמוך, כדאי לבדוק מול המקור")
     if pages and res.pages < pages:
-        notes.append(f"רק {res.pages} מתוך {pages} עמודים עובדו (בשכבה החינמית F0 רק 2 העמודים הראשונים)")
+        notes.append(f"רק {res.pages} מתוך {pages} עמודים עובדו (שכבת F0 של Document Intelligence קוראת רק 2 עמודים)")
     if fixed:
         notes.append(f"תוקן כיוון של {fixed} שורות בעברית")
     return ParsedFile(text, f"{kind}-ocr", res.pages or pages, notes, ocr=res)

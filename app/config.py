@@ -34,7 +34,7 @@ class Settings:
     # OCR for scanned files (Azure AI Document Intelligence). Empty -> scanned files are rejected.
     docintel_endpoint: str = os.getenv("DOCINTEL_ENDPOINT", "").strip()
     docintel_key: str = os.getenv("DOCINTEL_KEY", "").strip()
-    price_ocr_per_1k_pages: float = _float("PRICE_OCR_PER_1K_PAGES", 1.50)  # S0 read; the F0 tier is free
+    price_ocr_per_1k_pages: float = _float("PRICE_OCR_PER_1K_PAGES", 1.50)  # S0 read model, estimate
     require_auth: bool = os.getenv("REQUIRE_AUTH", "false").lower() == "true"
 
     @property

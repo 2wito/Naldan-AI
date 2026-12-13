@@ -5,37 +5,87 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nadlan Copilot</title>
   <meta name="theme-color" content="#F5F5F7">
+  <meta name="color-scheme" content="light dark">
   <link rel="stylesheet" href="style.css">
+  <script>
+    (function () {
+      var t = localStorage.getItem("theme") || "system";
+      var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.classList.toggle("dark", dark);
+    })();
+  </script>
 </head>
 <body>
-  <header class="appbar">
-    <div class="appbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <div>
-          <h1>Nadlan Copilot</h1>
-          <p>עוזר מסמכים לנדל"ן · נתונים לדוגמה בלבד</p>
-        </div>
-      </div>
-      <nav class="tabs" role="tablist" aria-label="מסכים">
-        <button role="tab" aria-selected="true" data-tab="chat">צ'אט</button>
-        <button role="tab" aria-selected="false" data-tab="docs">מסמכים</button>
-        <button role="tab" aria-selected="false" data-tab="how">איך זה עובד</button>
-        <button role="tab" aria-selected="false" data-tab="search">השוואת חיפוש</button>
-        <button role="tab" aria-selected="false" data-tab="tokens">טוקנים</button>
-        <button role="tab" aria-selected="false" data-tab="evals">Evals</button>
-      </nav>
-      <div class="status">
-        <span id="provider-badge" class="provider" title="ספק המודל הפעיל">…</span>
-        <span id="user-name" class="user"></span>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.5L3 21l2-5.4A8.5 8.5 0 1 1 21 11.5z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.2C3 6 4 5 5.2 5h4l2.2 2.4h7.4c1.2 0 2.2 1 2.2 2.2v7.2c0 1.2-1 2.2-2.2 2.2H5.2C4 19 3 18 3 16.8z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16.5v-5M12 8h.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></symbol>
+    <symbol id="i-hash" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3.5 8 20.5M16 3.5l-2 17"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V12M10 20V5M16 20v-9M21 20H3"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3.5 12.8 8.7 18 10.5l-5.2 1.8L11 17.5l-1.8-5.2L4 10.5l5.2-1.8zM18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  </svg>
+  <div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <p class="brand-name">Nadlan Copilot</p>
+        <p class="brand-sub">עוזר מסמכים לנדל"ן</p>
       </div>
     </div>
+    <nav class="tabs side-nav" role="tablist" aria-label="מסכים">
+      <button role="tab" aria-selected="true" data-tab="chat"><span class="tile t-chat"><svg aria-hidden="true"><use href="#i-chat"/></svg></span><span class="tab-label">צ'אט</span></button>
+      <button role="tab" aria-selected="false" data-tab="docs"><span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span><span class="tab-label">מסמכים</span></button>
+      <button role="tab" aria-selected="false" data-tab="how"><span class="tile t-how"><svg aria-hidden="true"><use href="#i-info"/></svg></span><span class="tab-label">איך זה עובד</span></button>
+      <button role="tab" aria-selected="false" data-tab="search"><span class="tile t-search"><svg aria-hidden="true"><use href="#i-search"/></svg></span><span class="tab-label">השוואת חיפוש</span></button>
+      <button role="tab" aria-selected="false" data-tab="tokens"><span class="tile t-tokens"><svg aria-hidden="true"><use href="#i-hash"/></svg></span><span class="tab-label">טוקנים</span></button>
+      <button role="tab" aria-selected="false" data-tab="evals"><span class="tile t-evals"><svg aria-hidden="true"><use href="#i-chart"/></svg></span><span class="tab-label">Evals</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="status-card">
+        <span id="provider-badge" class="provider" title="ספק המודל הפעיל">…</span>
+        <span id="provider-sub" class="status-sub"></span>
+        <span id="user-name" class="user"></span>
+      </div>
+      <div class="theme-seg" role="radiogroup" aria-label="מראה">
+        <button type="button" role="radio" data-theme="light" aria-checked="false"><svg aria-hidden="true"><use href="#i-sun"/></svg>בהיר</button>
+        <button type="button" role="radio" data-theme="dark" aria-checked="false"><svg aria-hidden="true"><use href="#i-moon"/></svg>כהה</button>
+        <button type="button" role="radio" data-theme="system" aria-checked="true"><svg aria-hidden="true"><use href="#i-auto"/></svg>אוטומטי</button>
+      </div>
+      <p class="side-note">כל הנתונים בדויים, לדוגמה בלבד.</p>
+    </div>
+  </aside>
+
+  <div class="main-col">
+  <header class="mobile-bar">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <p class="brand-name">Nadlan Copilot</p>
+    <span id="provider-dot" class="provider-dot" title=""></span>
+    <button type="button" id="theme-toggle" class="icon-btn" aria-label="החלפת מראה"><svg aria-hidden="true"><use href="#i-auto"/></svg></button>
   </header>
 
   <main>
     <!-- 1. Chat + Under the Hood -->
-    <section id="tab-chat" class="tab-panel chat-layout" role="tabpanel">
+    <section id="tab-chat" class="tab-panel" role="tabpanel">
+      <div class="page-head">
+        <h2>צ'אט</h2>
+        <p>שואלים על חוזים, נהלים, פרויקטים ועסקאות. כל תשובה מגיעה עם המקור שלה, ובצד רואים מה קרה מאחוריה.</p>
+      </div>
+      <div class="chat-layout">
       <div class="chat-col">
+        <header class="chat-head">
+          <span class="tile t-chat"><svg aria-hidden="true"><use href="#i-sparkles"/></svg></span>
+          <div class="chat-id">
+            <p class="chat-name">Nadlan Copilot</p>
+            <p id="chat-model" class="chat-model"></p>
+          </div>
+          <button type="button" id="new-chat" class="link" hidden>שיחה חדשה</button>
+        </header>
         <form id="settings" class="settings" aria-label="הגדרות">
           <div class="settings-row">
             <label class="field">שואלים על
@@ -98,7 +148,7 @@
         <div id="messages" class="messages" aria-live="polite">
           <div class="empty welcome">
             <h2>במה אפשר לעזור?</h2>
-            <p>שאלו על החוזים, הנהלים, הפרויקטים או העסקאות, בעברית או באנגלית. כל תשובה מגיעה עם המקור שלה, ובצד אפשר לראות בדיוק מה קרה מאחוריה.</p>
+            <p>שאלו בעברית או באנגלית, או בחרו שאלה מוכנה למעלה.</p>
           </div>
         </div>
 
@@ -120,6 +170,7 @@
           <p class="hood-empty">אחרי השאלה הראשונה יופיעו כאן הטוקנים, העלות, זמני הריצה, צעדי הסוכן, הקטעים שנשלפו ופרומפט מלא.</p>
         </div>
       </aside>
+      </div>
     </section>
 
     <!-- How it works -->
@@ -239,7 +290,7 @@
               <tr><td>Azure AI Document Intelligence</td>
                 <td>OCR: קורא טקסט מ-PDF סרוק ומתמונות, כולל עברית, עם ציון ביטחון לכל מילה.</td>
                 <td data-how="ocr_cell">–</td>
-                <td>שירות OCR ייעודי ולא LLM: מדויק יותר במספרים ובשמות, ולא "משלים" טקסט שלא כתוב. השכבה החינמית F0 נותנת 500 עמודים בחודש.</td></tr>
+                <td>שירות OCR ייעודי ולא LLM: מדויק יותר במספרים ובשמות, ולא "משלים" טקסט שלא כתוב. בשכבה S0 כל עמודי הקובץ נקראים, בכ-$1.50 ל-1,000 עמודים.</td></tr>
               <tr><td>App Service Authentication</td>
                 <td>התחברות עם חשבון Microsoft לפני שהבקשה מגיעה לאפליקציה.</td>
                 <td data-how="auth_cell">–</td>
@@ -434,13 +485,24 @@ WHERE city = :city
       </div>
     </section>
   </main>
+  </div>
+  </div>
 
   <dialog id="chunk-dialog">
     <form method="dialog"><button class="close" aria-label="סגירה">×</button></form>
     <div id="chunk-dialog-body"></div>
   </dialog>
 
-  <script src="app.js"></script>
+  <nav class="tabs tabbar" role="tablist" aria-label="מסכים">
+      <button role="tab" aria-selected="true" data-tab="chat"><span class="tile t-chat"><svg aria-hidden="true"><use href="#i-chat"/></svg></span><span class="tab-label">צ'אט</span></button>
+      <button role="tab" aria-selected="false" data-tab="docs"><span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span><span class="tab-label">מסמכים</span></button>
+      <button role="tab" aria-selected="false" data-tab="how"><span class="tile t-how"><svg aria-hidden="true"><use href="#i-info"/></svg></span><span class="tab-label">איך עובד</span></button>
+      <button role="tab" aria-selected="false" data-tab="search"><span class="tile t-search"><svg aria-hidden="true"><use href="#i-search"/></svg></span><span class="tab-label">חיפוש</span></button>
+      <button role="tab" aria-selected="false" data-tab="tokens"><span class="tile t-tokens"><svg aria-hidden="true"><use href="#i-hash"/></svg></span><span class="tab-label">טוקנים</span></button>
+      <button role="tab" aria-selected="false" data-tab="evals"><span class="tile t-evals"><svg aria-hidden="true"><use href="#i-chart"/></svg></span><span class="tab-label">Evals</span></button>
+  </nav>
+
   <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script src="app.js"></script>
 </body>
 </html>

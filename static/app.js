@@ -51,22 +51,48 @@ const loaded = {};
 function showTab(name) {
   $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
   $$(".tab-panel").forEach((p) => (p.hidden = p.id !== `tab-${name}`));
+  window.scrollTo({ top: 0 });
   if (name === "docs" && !loaded.docs) { loaded.docs = true; loadFolders(); }
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// ---------------------------------------------------------------- appearance (light / dark / auto)
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+const THEME_ICON = { light: "#i-sun", dark: "#i-moon", system: "#i-auto" };
+function applyTheme(theme) {
+  const dark = theme === "dark" || (theme === "system" && darkQuery.matches);
+  document.documentElement.classList.toggle("dark", dark);
+  $('meta[name="theme-color"]').setAttribute("content", dark ? "#000000" : "#F2F2F7");
+  $$(".theme-seg button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === theme)));
+  $("#theme-toggle use").setAttribute("href", THEME_ICON[theme]);
+}
+function setTheme(theme) { localStorage.setItem("theme", theme); applyTheme(theme); }
+const currentTheme = () => localStorage.getItem("theme") || "system";
+$$(".theme-seg button").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.theme)));
+$("#theme-toggle").addEventListener("click", () => {
+  const order = ["system", "light", "dark"];
+  setTheme(order[(order.indexOf(currentTheme()) + 1) % order.length]);
+});
+darkQuery.addEventListener("change", () => applyTheme(currentTheme()));
+applyTheme(currentTheme());
 
 // ---------------------------------------------------------------- header
 async function loadHeader() {
   try {
     const [cfg, me] = await Promise.all([api("/config"), api("/me")]);
     const badge = $("#provider-badge");
-    badge.textContent = cfg.provider === "mock" ? "MOCK" : "Azure OpenAI";
+    badge.textContent = cfg.provider === "mock" ? "מצב Mock" : "Azure OpenAI";
     badge.className = `provider ${cfg.provider}`;
     badge.title = `chat: ${cfg.chat_model} | embeddings: ${cfg.embedding_model}`;
+    $("#provider-sub").textContent = cfg.provider === "mock" ? "בלי מפתחות: מודל מדומה מקומי" : `${cfg.chat_model} · ${cfg.embedding_model}`;
+    $("#provider-dot").className = `provider-dot ${cfg.provider}`;
+    $("#provider-dot").title = badge.textContent;
+    $("#chat-model").textContent = cfg.provider === "mock" ? "mock-rule-agent (בלי Azure)" : `${cfg.chat_model} ב-Azure OpenAI`;
     $("#user-name").textContent = me.user ? `מחובר: ${me.user}` : "";
     fillHow(cfg);
   } catch (e) {
     $("#provider-badge").textContent = "השרת לא זמין";
+    $("#provider-badge").className = "provider down";
   }
 }
 
@@ -154,6 +180,7 @@ function addMsg(cls, html) {
   const box = $("#messages");
   $(".empty", box)?.remove();
   $(".chat-col").classList.add("has-messages");  // suggestions shrink to one row
+  $("#new-chat").hidden = false;
   const div = document.createElement("div");
   div.className = `msg ${cls}`;
   div.innerHTML = html;
@@ -168,6 +195,7 @@ async function ask() {
   if (!q || busy) return;
   busy = true;
   $("#ask button").disabled = true;
+  $(".chat-col").classList.add("busy");  // spectrum glow while the model works
   addMsg("user", esc(q));
   $("#question").value = "";
   growQuestion();
@@ -192,8 +220,21 @@ async function ask() {
   } finally {
     busy = false;
     $("#ask button").disabled = false;
+    $(".chat-col").classList.remove("busy");
   }
 }
+
+// New chat: back to the welcome state. The server keeps no history, so this is UI only.
+const welcomeHtml = $("#messages").innerHTML;
+const hoodEmptyHtml = $("#hood-body").innerHTML;
+$("#new-chat").addEventListener("click", () => {
+  if (busy) return;
+  $("#messages").innerHTML = welcomeHtml;
+  $("#hood-body").innerHTML = hoodEmptyHtml;
+  $(".chat-col").classList.remove("has-messages");
+  $("#new-chat").hidden = true;
+  $("#question").focus();
+});
 
 const CONF = { high: "ביטחון גבוה", medium: "ביטחון בינוני", low: "ביטחון נמוך" };
 function renderAnswer(res) {

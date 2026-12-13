@@ -49,7 +49,7 @@ param(
   [string]$EmbeddingModelVersion = "1",
   [string]$EmbeddingSku = "GlobalStandard",  # swedencentral offers only GlobalStandard/DataZoneStandard
   [int]$EmbeddingCapacity = 10,
-  # OCR for scanned files (Azure AI Document Intelligence, free F0 tier). -SkipOcr to leave it out.
+  # OCR for scanned files (Azure AI Document Intelligence, S0: every page is read). -SkipOcr to leave it out.
   [switch]$SkipOcr
 )
 

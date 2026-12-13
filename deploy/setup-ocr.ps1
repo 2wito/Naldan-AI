@@ -1,7 +1,7 @@
 # Add OCR to the deployed app: creates an Azure AI Document Intelligence resource and
 # writes its endpoint and key straight into the web app's settings (never printed).
-# The free tier (F0) gives 500 pages a month and reads the first 2 pages of each file.
-# Only one F0 resource is allowed per subscription: if creation fails because of that, use -Sku S0.
+# Default tier S0: every page of a file is read (about $1.50 per 1,000 pages, verify on the
+# Azure pricing page). -Sku F0 is free (500 pages a month) but reads only the first 2 pages of each file.
 #
 # Run yourself, after `az login`:
 #   pwsh -File .\deploy\setup-ocr.ps1
@@ -12,7 +12,7 @@ param(
   [string]$AppName = "",          # empty = the single app-nadlan-* web app in the group
   [string]$Location = "swedencentral",
   [ValidateSet("F0", "S0")]
-  [string]$Sku = "F0",
+  [string]$Sku = "S0",
   [switch]$WriteLocalEnv,
   [switch]$Force                  # no confirmation prompt (used by azure-deploy.ps1)
 )
@@ -36,7 +36,7 @@ Write-Host "Subscription: $subName"
 Write-Host "Resource:     $Name (Document Intelligence, $Sku) in $Location"
 Write-Host "Web app:      $AppName (settings DOCINTEL_ENDPOINT / DOCINTEL_KEY, values not printed)"
 if (-not $Force) {
-  $note = if ($Sku -eq "F0") { "free tier" } else { "billed per page" }
+  $note = if ($Sku -eq "F0") { "free tier, first 2 pages per file" } else { "billed per page, about `$1.50 per 1,000 pages" }
   $answer = Read-Host "Create it ($note)? (yes/no)"
   if ($answer -ne "yes") { Write-Host "Aborted."; exit 1 }
 }
@@ -46,6 +46,11 @@ $exists = $false
 try { az cognitiveservices account show -n $Name -g $ResourceGroup --output none 2>$null; $exists = $true } catch {}
 if ($exists) {
   Write-Host "    already exists, reusing: $Name" -ForegroundColor DarkGray
+  $current = az cognitiveservices account show -n $Name -g $ResourceGroup --query sku.name -o tsv
+  if ($current -ne $Sku) {
+    Write-Host "    changing tier $current -> $Sku"
+    az cognitiveservices account update -n $Name -g $ResourceGroup --sku $Sku --output none
+  }
 } else {
   try {
     # --custom-domain gives the resource its own endpoint (https://<name>.cognitiveservices.azure.com/)
@@ -54,7 +59,7 @@ if ($exists) {
   } catch {
     if ($Sku -eq "F0") {
       Write-Host "Creating the free tier failed. A subscription may have only one F0 Document Intelligence resource." -ForegroundColor Yellow
-      Write-Host "Run again with -Sku S0 (about `$1.50 per 1,000 pages, verify on the Azure pricing page)." -ForegroundColor Yellow
+      Write-Host "Run again with -Sku S0." -ForegroundColor Yellow
     }
     throw
   }
