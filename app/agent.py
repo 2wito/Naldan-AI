@@ -77,7 +77,7 @@ TOOLS = [
                 "type": "object",
                 "properties": {
                     "collection": {"type": ["string", "null"], "description": "שם תיקייה, או null לכל התיקיות"},
-                    "doc_id": {"type": ["string", "null"], "description": "מסמך אחד, או null"},
+                    "doc_id": {"type": ["string", "null"], "description": "doc_id מדויק שהופיע בתוצאות או בהקשר (למשל up_1a2b3c4d5e). אם לא ידוע, null: הכלי יחזיר את כל המסמכים בטווח"},
                 },
                 "required": ["collection", "doc_id"],
                 "additionalProperties": False,
@@ -204,11 +204,17 @@ def tool_get_document_fields(args: dict, ctx: dict) -> tuple[str, dict]:
         "collection": ctx["collection"] or args.get("collection"),
         "limit": MAX_FIELD_DOCS,
     }
+    ignored = None
     t = time.perf_counter()
     with db.pool().connection() as conn:
         with conn.transaction():
             conn.execute("SET TRANSACTION READ ONLY")
             rows = conn.execute(FIELDS_SQL, params).fetchall()
+            if not rows and params["doc_id"] and not ctx["doc_id"]:
+                # The model passed a doc_id that does not exist (models do invent ids):
+                # drop it and return the whole scope so it can pick the right document.
+                ignored, params["doc_id"] = params["doc_id"], None
+                rows = conn.execute(FIELDS_SQL, params).fetchall()
     db_ms = (time.perf_counter() - t) * 1000
     docs = []
     for doc_id, title, collection, doc_type, language, tags, summary, f in rows:
@@ -228,7 +234,7 @@ def tool_get_document_fields(args: dict, ctx: dict) -> tuple[str, dict]:
                         {"documents": [], "note": "אין מסמכים עם שדות שחולצו בטווח הזה"}, ensure_ascii=False)
     return output, {"sql": FIELDS_SQL, "params": {k: v for k, v in params.items() if k != "limit"},
                     "documents": [{"doc_id": d["doc_id"], "title": d["title"], "fields": len(d["fields"])} for d in docs],
-                    "db_ms": db_ms}
+                    "ignored_doc_id": ignored, "db_ms": db_ms}
 
 
 TOOL_FUNCS = {

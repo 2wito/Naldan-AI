@@ -340,3 +340,14 @@ def test_samples_flow_and_rag_question():
         with db.pool().connection() as conn:
             conn.execute("DELETE FROM documents WHERE collection = %s", (folder,))
             conn.execute("DELETE FROM collections WHERE name = %s", (folder,))
+
+
+@requires_db
+def test_fields_tool_ignores_invented_doc_id(uploaded):
+    from app.agent import tool_get_document_fields
+
+    ctx = {"doc_id": None, "collection": TEST_COLLECTION, "defenses": True,
+           "security": {"pii_masked": {}}, "field_docs": set()}
+    _, detail = tool_get_document_fields({"collection": TEST_COLLECTION, "doc_id": "Austin_Apartment_Lease"}, ctx)
+    assert detail["ignored_doc_id"] == "Austin_Apartment_Lease"
+    assert {d["doc_id"] for d in detail["documents"]} == {d["id"] for d in uploaded}

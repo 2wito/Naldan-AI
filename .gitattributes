@@ -1,0 +1,3 @@
+# Generated sample files: never touch their bytes (the PDF is ASCII, so git would treat it as text)
+data/samples/*.pdf binary
+data/samples/*.docx binary

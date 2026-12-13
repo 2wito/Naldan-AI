@@ -366,6 +366,7 @@ function renderStep(s) {
     const docs = (s.documents || []).map((d) => `${esc(d.title)} (${d.fields} שדות)`).join(", ") || "אין";
     extra = `<div class="step-meta">השדות שה-AI חילץ בזמן ההעלאה, מתוך עמודת JSONB. הטווח נקבע בשרת לפי הבחירה בצ'אט, לא לפי המודל.</div>
       <div class="step-meta">מסמכים: ${docs}</div>
+      ${s.ignored_doc_id ? `<div class="step-meta">המודל ביקש doc_id שלא קיים (${num(esc(s.ignored_doc_id))}), אז השרת החזיר את כל המסמכים בטווח.</div>` : ""}
       <pre>${esc(s.sql || "")}\n\nparams = ${esc(JSON.stringify(s.params))}</pre>`;
   } else if (s.name === "query_deals") {
     extra = `<div class="step-meta">SQL פרמטרי בתוך טרנזקציית READ ONLY. המודל מספק רק ערכים, לא SQL.</div>
