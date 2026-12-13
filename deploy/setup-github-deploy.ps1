@@ -41,13 +41,21 @@ try { az ad sp show --id $clientId --output none 2>$null; $spExists = $true } ca
 if (-not $spExists) { az ad sp create --id $clientId --output none }
 
 Step "Trust GitHub OIDC tokens from $Repo (environment: production)"
-$subject = "repo:${Repo}:environment:production"
-$existing = az ad app federated-credential list --id $clientId --query "[?subject=='$subject'].name" -o tsv
-if ($existing) {
-  Write-Host "    already exists, reusing" -ForegroundColor DarkGray
-} else {
+# GitHub sends either the classic subject (repo:owner/name:...) or, for newer repos,
+# one with immutable IDs (repo:owner@<owner_id>/name@<repo_id>:...). Trust both.
+$subjects = [ordered]@{ "github-production" = "repo:${Repo}:environment:production" }
+if (Get-Command gh -ErrorAction SilentlyContinue) {
+  $ids = gh api "repos/$Repo" --jq '[.owner.id, .id] | @tsv'
+  $ownerId, $repoId = $ids -split "`t"
+  $owner, $name = $Repo -split "/"
+  $subjects["github-production-ids"] = "repo:${owner}@${ownerId}/${name}@${repoId}:environment:production"
+}
+foreach ($credName in $subjects.Keys) {
+  $subject = $subjects[$credName]
+  $existing = az ad app federated-credential list --id $clientId --query "[?subject=='$subject'].name" -o tsv
+  if ($existing) { Write-Host "    already trusted: $subject" -ForegroundColor DarkGray; continue }
   $cred = @{
-    name      = "github-production"
+    name      = $credName
     issuer    = "https://token.actions.githubusercontent.com"
     subject   = $subject
     audiences = @("api://AzureADTokenExchange")
@@ -56,6 +64,7 @@ if ($existing) {
   Set-Content -Path $credFile -Value $cred -Encoding utf8
   az ad app federated-credential create --id $clientId --parameters "@$credFile" --output none
   Remove-Item $credFile
+  Write-Host "    trusted: $subject"
 }
 
 Step "Role: Website Contributor on $AppName only"
