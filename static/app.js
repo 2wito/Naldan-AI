@@ -267,6 +267,8 @@ function renderAnswer(res) {
     .map((c) =>
       c.doc_id === "deals"
         ? `<span class="tag">מקור: טבלת עסקאות (query_deals)</span>`
+        : c.doc_id === "cpi"
+        ? `<a class="tag cpi-tag" href="https://www.cbs.gov.il/he/Pages/default.aspx" target="_blank" rel="noopener" title="${esc(c.quote)}">מקור: מדד המחירים לצרכן, הלמ"ס (נתון חי)</a>`
         : c.section === "fields"
         ? `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="fields" data-quote="${esc(c.quote)}" title="${esc(c.quote)}">שדות שחולצו: ${esc(c.doc_id)}</button>`
         : `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="${esc(c.section)}" title="${esc(c.quote)}">${esc(c.doc_id)} §${esc(c.section)}</button>`
@@ -450,6 +452,19 @@ function renderStep(s) {
       <div class="step-meta">מסמכים: ${docs}</div>
       ${s.ignored_doc_id ? `<div class="step-meta">המודל ביקש doc_id שלא קיים (${num(esc(s.ignored_doc_id))}), אז השרת החזיר את כל המסמכים בטווח.</div>` : ""}
       <pre>${esc(s.sql || "")}\n\nparams = ${esc(JSON.stringify(s.params))}</pre>`;
+  } else if (s.name === "index_amount") {
+    const r = s.result;
+    extra = r
+      ? `<div class="step-meta">נתון חי מ-API של הלמ"ס (${esc(r.source)}) · ${num(fmt.ms(s.api_ms))}</div>
+      <table class="cpi-calc"><tbody>
+        <tr><th>סכום בחוזה</th><td>${num(fmt.int(r.amount))}</td></tr>
+        <tr><th>מדד בסיס</th><td>${num(`${esc(r.base_index.month)}: ${r.base_index.value}`)} <span class="muted">(${esc(r.base_index.base)})</span></td></tr>
+        <tr><th>מדד יעד</th><td>${num(`${esc(r.target_index.month)}: ${r.target_index.value}`)}${r.target_index.base !== r.target_index.published_base ? ` <span class="muted">(פורסם ${r.target_index.published_value} בבסיס ${esc(r.target_index.published_base)})</span>` : ""}</td></tr>
+        <tr><th>שינוי</th><td>${num(`${r.change_pct}%`)}</td></tr>
+        <tr><th>סכום מוצמד</th><td><b>${num(fmt.int(r.indexed_amount))}</b></td></tr>
+      </tbody></table>
+      <div class="step-meta">${esc(r.rule)}</div>`
+      : `<div class="step-meta">שגיאה: ${esc(s.error || "")}</div>`;
   } else if (s.name === "query_deals") {
     extra = `<div class="step-meta">SQL פרמטרי בתוך טרנזקציית READ ONLY. המודל מספק רק ערכים, לא SQL.</div>
       <pre>${esc(s.sql || "")}\n\nparams = ${esc(JSON.stringify(s.params))}\nresult = ${esc(JSON.stringify(s.result))}</pre>`;

@@ -88,3 +88,36 @@ def test_auth_required(monkeypatch, client):
     r = client.get("/api/me", headers={"X-MS-CLIENT-PRINCIPAL-NAME": "demo@example.com"})
     assert r.json()["user"] == "demo@example.com"
     assert client.get("/api/health").status_code == 200
+
+
+@pytest.fixture
+def fake_cbs(monkeypatch):
+    """The CPI tool talks to a fake CBS API here: no network in tests."""
+    import httpx
+    from app import cpi
+    from tests.test_cpi import POINTS
+
+    def handler(request):
+        return httpx.Response(200, json={"month": [{"code": cpi.CPI_CODE, "date": list(reversed(POINTS))}]})
+
+    monkeypatch.setattr(cpi, "_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    cpi._cache.update(at=0.0, points=None)
+    yield
+    cpi._cache.update(at=0.0, points=None)
+
+
+def test_rent_linked_to_cpi(client, fake_cbs):
+    out = ask(client, "כמה שכר הדירה היום אחרי הצמדה למדד באחוזה 120?")
+    assert out["found_in_sources"] is True
+    assert "7,800" in out["answer"] and "7,920" in out["answer"]     # 7800 * 105.2 / 103.6
+    assert {c["doc_id"] for c in out["citations"]} == {"lease_ahuza_120", "cpi"}
+    tool = next(s for s in out["trace"]["steps"] if s.get("name") == "index_amount")
+    assert tool["arguments"] == {"amount": 7800.0, "base_date": "2026-01-01", "to_date": None}
+    assert tool["result"]["base_index"]["month"] == "11/2025"
+    assert out["trace"]["citation_check"]["dropped"] == []
+
+
+def test_unlinked_lease_is_not_indexed(client, fake_cbs):
+    out = ask(client, "האם שכר הדירה בכפר סבא צמוד למדד?")
+    assert "לא צמוד" in out["answer"]
+    assert not any(s.get("name") == "index_amount" for s in out["trace"]["steps"])

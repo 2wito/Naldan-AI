@@ -5,6 +5,9 @@ matching the schema), so the agent loop, trace and UI are exercised for real.
 
 Step 1: call search_documents(question), plus query_deals(...) if the question
         is about prices/deals in a known city.
+Index-linkage questions ("כמה משלמים היום אחרי הצמדה?"): step 1 also searches for the
+        lease term, step 2 reads the rent and start date from the passages and calls
+        index_amount (live CBS data), step 3 explains the calculation.
 Step 2: extractive answer: the sentence with the highest keyword overlap with
         the question, from the top passages, with a citation. No overlap -> "not found".
 
@@ -47,6 +50,16 @@ LABELS = {
 CURRENCY = {"USD": "$", "ILS": "ש\"ח", "EUR": "€"}
 CITIES = ["רעננה", "כפר סבא", "הרצליה", "הוד השרון"]
 DEAL_WORDS = {"מחיר", "מחירי", "מחירים", "עסקאות", "עסקה", "ממוצע", "נמכר", "נמכרו", "מכירות", "מכירה"}
+INDEX_WORDS = {"מדד", "הצמדה", "צמוד", "צמודים", "מוצמד", "מוצמדים", "index", "indexed", "indexation", "cpi", "inflation"}
+HE_MONTHS = {"ינואר": 1, "פברואר": 2, "מרץ": 3, "מרס": 3, "אפריל": 4, "מאי": 5, "יוני": 6, "יולי": 7,
+             "אוגוסט": 8, "ספטמבר": 9, "אוקטובר": 10, "נובמבר": 11, "דצמבר": 12}
+EN_MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
+                                          "september", "october", "november", "december"], 1)}
+RENT_RE = re.compile(r'(?:דמי השכירות|שכר הדירה)[^.\n]*?(\d{1,3}(?:,\d{3})+|\d{4,})\s*ש"ח')
+NOT_LINKED_RE = re.compile(r"אינם צמודים|לא צמודים|אינו צמוד|not (?:be )?(?:linked|indexed)", re.IGNORECASE)
+HE_DATE_RE = re.compile(r"(\d{1,2})\s*ב?(" + "|".join(HE_MONTHS) + r")\s*(20\d\d)")
+NUM_DATE_RE = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](20\d\d)\b")
+EN_DATE_RE = re.compile(r"\b(" + "|".join(EN_MONTHS) + r")\s+(\d{1,2}),?\s+(20\d\d)", re.IGNORECASE)
 MIN_OVERLAP = 0.6  # share of question keywords that must appear in the sentence
 PASSAGES_TO_SCAN = 3
 
@@ -75,6 +88,80 @@ def _is_english(text: str) -> bool:
     he = sum("\u05d0" <= ch <= "\u05ea" for ch in text)
     en = sum(ch.isascii() and ch.isalpha() for ch in text)
     return en > he
+
+
+def _index_intent(question: str) -> bool:
+    words = set(hebrew.tokenize(question.lower())) | set(hebrew.expand(hebrew.tokenize(question)))
+    return bool(words & INDEX_WORDS)
+
+
+def _find_date(text: str) -> str | None:
+    """First date in the text as YYYY-MM-DD (Hebrew month names, dd/mm/yyyy, or English)."""
+    found = []
+    for m in HE_DATE_RE.finditer(text):
+        found.append((m.start(), int(m.group(3)), HE_MONTHS[m.group(2)], int(m.group(1))))
+    for m in NUM_DATE_RE.finditer(text):
+        found.append((m.start(), int(m.group(3)), int(m.group(2)), int(m.group(1))))
+    for m in EN_DATE_RE.finditer(text):
+        found.append((m.start(), int(m.group(3)), EN_MONTHS[m.group(1).lower()], int(m.group(2))))
+    for _, y, mo, d in sorted(found):
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+    return None
+
+
+def _linkage_facts(docs: list[dict]) -> dict | None:
+    """Rent, linkage and start date of the first retrieved lease that states a rent."""
+    for d in docs:
+        m = RENT_RE.search(d["body"])
+        if not m:
+            continue
+        same = [x for x in docs if x["doc_id"] == d["doc_id"]]
+        facts = {"doc": d, "amount": float(m.group(1).replace(",", "")), "rent_quote": m.group(0),
+                 "linked": not any(NOT_LINKED_RE.search(x["body"]) for x in same), "date": None}
+        for x in same:
+            date = _find_date(x["body"].split("\n", 1)[-1])
+            if date:
+                facts["date"], facts["date_doc"] = date, x
+                break
+        return facts
+    return None
+
+
+def _parse_docs(tool_msgs: list[str]) -> list[dict]:
+    docs = []
+    for content in tool_msgs:
+        if not content.lstrip().startswith("{"):
+            docs.extend({"doc_id": d, "section": s, "body": html.unescape(b)} for d, s, _t, b in DOC_RE.findall(content))
+    return [d for d in docs if not d["body"].startswith("קטע הוסר")]
+
+
+def _index_answer(question: str, docs: list[dict], result: dict) -> dict:
+    english = _is_english(question)
+    facts = _linkage_facts(docs)
+    if "error" in result:
+        text = (f"I could not link the amount to the CPI: {result['error']}" if english
+                else f"לא הצלחתי להצמיד את הסכום למדד: {result['error']}")
+        cites = [(facts["doc"]["doc_id"], facts["doc"]["section"], facts["rent_quote"])] if facts else []
+        return _answer(text, cites, bool(cites), "low")
+    b, t = result["base_index"], result["target_index"]
+    if english:
+        text = (f"The contract rent is {result['amount']:,.0f} ILS, linked to the consumer price index. "
+                f"Live CBS data: base index {b['month']} = {b['value']}, latest index {t['month']} = {t['value']} "
+                f"(change {result['change_pct']}%). Indexed rent: {result['indexed_amount']:,.0f} ILS. "
+                f"Assumption: the base date is the lease start date ({result['base_date']}).")
+    else:
+        text = (f"שכר הדירה בחוזה הוא {result['amount']:,.0f} ש\"ח, צמוד למדד המחירים לצרכן. "
+                f"לפי נתון חי מהלמ\"ס: מדד הבסיס ({b['month']}) הוא {b['value']}, והמדד האחרון ({t['month']}) הוא {t['value']}, "
+                f"שינוי של {result['change_pct']}%. שכר הדירה אחרי הצמדה: {result['indexed_amount']:,.0f} ש\"ח. "
+                f"הנחה: תאריך הבסיס הוא תחילת השכירות ({result['base_date']}).")
+    cites = []
+    if facts:
+        cites.append((facts["doc"]["doc_id"], facts["doc"]["section"], facts["rent_quote"]))
+        if facts.get("date_doc") and facts["date_doc"]["section"] != facts["doc"]["section"]:
+            cites.append((facts["date_doc"]["doc_id"], facts["date_doc"]["section"], facts["date_doc"]["body"].split("\n", 1)[-1][:120]))
+    cites.append(("cpi", "index_amount", f"{b['month']}: {b['value']} → {t['month']}: {t['value']} ({result['change_pct']}%)"))
+    return _answer(text, cites, True, "high")
 
 
 def _field_intent(question: str) -> str | None:
@@ -233,6 +320,10 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
 
     if tools and not tool_msgs:
         calls = [{"id": "call_1", "name": "search_documents", "arguments": json.dumps({"query": question}, ensure_ascii=False)}]
+        if _index_intent(question):
+            keep = [w for w in hebrew.tokenize(question) if not ({w} | set(hebrew.expand([w]))) & INDEX_WORDS]
+            term_query = " ".join(keep + ["תקופת השכירות החל מ"])
+            calls.append({"id": "call_4", "name": "search_documents", "arguments": json.dumps({"query": term_query}, ensure_ascii=False)})
         deal_args = _deals_args(question)
         if deal_args:
             calls.append({"id": "call_2", "name": "query_deals", "arguments": json.dumps(deal_args, ensure_ascii=False)})
@@ -242,6 +333,28 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
                           "arguments": json.dumps({"collection": None, "doc_id": None})})
         out_tokens = count_tokens(json.dumps(calls, ensure_ascii=False))
         return {"content": None, "tool_calls": calls, "usage": {"input": input_tokens, "output": out_tokens}, "estimated": True}
+
+    called = {c["function"]["name"] for m in messages if m["role"] == "assistant" for c in m.get("tool_calls") or []}
+    if _index_intent(question):
+        facts = _linkage_facts(_parse_docs(tool_msgs))
+        offered = tools and any(t["function"]["name"] == "index_amount" for t in tools)
+        if offered and "index_amount" not in called and facts and facts["linked"] and facts["date"]:
+            args = {"amount": facts["amount"], "base_date": facts["date"], "to_date": None}
+            calls = [{"id": "call_5", "name": "index_amount", "arguments": json.dumps(args)}]
+            return {"content": None, "tool_calls": calls, "estimated": True,
+                    "usage": {"input": input_tokens, "output": count_tokens(json.dumps(calls))}}
+        if "index_amount" in called:
+            result = json.loads(tool_msgs[-1])
+            content = json.dumps(_index_answer(question, _parse_docs(tool_msgs), result), ensure_ascii=False)
+            return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}
+        if facts and not facts["linked"]:
+            english = _is_english(question)
+            text = ("This lease is not linked to the CPI, so the rent stays " if english else "החוזה הזה לא צמוד למדד, ולכן שכר הדירה נשאר ") + \
+                   (f"{facts['amount']:,.0f} ILS." if english else f"{facts['amount']:,.0f} ש\"ח.")
+            quote = next((NOT_LINKED_RE.search(x["body"]).group(0) for x in _parse_docs(tool_msgs)
+                          if x["doc_id"] == facts["doc"]["doc_id"] and NOT_LINKED_RE.search(x["body"])), facts["rent_quote"])
+            content = json.dumps(_answer(text, [(facts["doc"]["doc_id"], facts["doc"]["section"], quote)], True, "high"), ensure_ascii=False)
+            return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}
 
     content = json.dumps(_final_answer(question, tool_msgs, scoped), ensure_ascii=False)
     return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}
