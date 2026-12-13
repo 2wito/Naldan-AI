@@ -217,4 +217,5 @@ def search(query: str) -> dict:
     server = init.get("serverInfo") or {}
     return {"results": results, "arguments": args, "protocol": s.log,
             "server": {"host": server_host(), "name": server.get("name"), "version": server.get("version"),
-                       "protocol_version": init.get("protocolVersion"), "tool": settings.web_mcp_tool}}
+                       "protocol_version": init.get("protocolVersion"), "tool": settings.web_mcp_tool,
+                       "tool_args": sorted(((tool.get("inputSchema") or {}).get("properties") or {}).keys())}}

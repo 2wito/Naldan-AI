@@ -26,6 +26,7 @@ def azure_client():
         azure_endpoint=settings.azure_endpoint,
         api_key=settings.azure_api_key,
         api_version=settings.azure_api_version,
+        max_retries=3,  # 429s back off and retry (the SDK honours Retry-After)
     )
 
 
@@ -68,6 +69,10 @@ def embedding_signature() -> str:
 #   {"content": str|None, "tool_calls": [{"id","name","arguments"}], "usage": {"input","output"}, "estimated": bool}
 
 
+class RateLimited(Exception):
+    """The deployment's tokens-per-minute limit was hit, even after the SDK's retries."""
+
+
 class ContentFiltered(Exception):
     """Azure's own content filter (e.g. Prompt Shields) refused the request: a platform-level defense layer."""
 
@@ -100,6 +105,8 @@ def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, 
         if getattr(e, "code", None) == "content_filter" or "content_filter" in str(e):
             raise ContentFiltered(str(e)[:300]) from e
         raise
+    except openai.RateLimitError as e:
+        raise RateLimited(str(e)[:300]) from e
     msg = resp.choices[0].message
     return {
         "content": msg.content,

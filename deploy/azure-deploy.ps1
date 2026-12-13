@@ -41,7 +41,7 @@ param(
   [string]$ChatModel = "gpt-4.1-mini",
   [string]$ChatModelVersion = "2025-04-14",
   [string]$ChatSku = "GlobalStandard",
-  [int]$ChatCapacity = 10,            # thousands of tokens per minute
+  [int]$ChatCapacity = 50,            # thousands of tokens per minute (a web question can use ~8K over its steps)
   # USD per 1M tokens for the chat model (estimates: verify on the Azure pricing page)
   [double]$PriceChatInput = 0.40,
   [double]$PriceChatOutput = 1.60,

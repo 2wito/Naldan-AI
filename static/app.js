@@ -304,7 +304,8 @@ function renderAnswer(res, question) {
   if (!res.trace.defenses) tags.push(`<span class="tag danger">הגנות כבויות</span>`);
   if (res.trace.web_search) tags.push(`<span class="tag">חיפוש באינטרנט פעיל</span>`);
   if (res.trace.web_fallback) tags.push(`<span class="tag" title="המסמכים לא ענו, אז השרת ביקש מהמודל לחפש באינטרנט">המסמכים לא ענו: חיפשתי באינטרנט</span>`);
-  const offerWeb = !res.blocked && !res.found_in_sources && !res.trace.web_search && !$("#web").disabled && question;
+  if (res.trace.rate_limited) tags.push(`<span class="tag warn" title="מגבלת tokens-per-minute של ה-deployment ב-Azure">429: מגבלת קצב של Azure</span>`);
+  const offerWeb = !res.trace.rate_limited && !res.blocked && !res.found_in_sources && !res.trace.web_search && !$("#web").disabled && question;
   if (offerWeb) tags.push(`<button type="button" class="tag web-retry">לחפש את זה באינטרנט</button>`);
   if (res.citations.some((c) => c.doc_id === "web")) {
     tags.push(`<span class="tag warn">מידע מהאינטרנט: לא נתון רשמי, ומשתנה</span>`);

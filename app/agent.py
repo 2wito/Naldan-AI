@@ -494,6 +494,15 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
         t = time.perf_counter()
         try:
             resp = llm.chat(messages, tools, ANSWER_FORMAT, temperature, require_tool=require_tool)
+        except llm.RateLimited:
+            trace["rate_limited"] = True
+            trace["messages"] = messages
+            trace["totals"] = _totals(tok, lat, t_start, estimated)
+            return {
+                "answer": ("The model is busy right now (Azure's tokens-per-minute limit). Try again in a minute." if ctx["english"]
+                           else "המודל עמוס כרגע: הגענו למגבלת הטוקנים לדקה של Azure. נסו שוב בעוד דקה."),
+                "citations": [], "found_in_sources": False, "confidence": "low", "blocked": False, "trace": trace,
+            }
         except llm.ContentFiltered:
             # Azure refused the prompt itself (Prompt Shields / content filter): a defense layer we do not control.
             trace["security"]["blocked"] = True
@@ -525,8 +534,8 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
 
         if not resp["tool_calls"]:
             final = resp["content"]
-            if (web and not web_tried and step < MAX_STEPS - 1
-                    and not _parse_answer(final, ctx["english"])["found_in_sources"]):
+            parsed = _parse_answer(final, ctx["english"])
+            if web and not web_tried and step < MAX_STEPS - 1 and not (parsed["found_in_sources"] and parsed["citations"]):
                 # The sources did not answer and the web was never tried: one more step with web_search only.
                 web_tried = True
                 trace["web_fallback"] = True

@@ -164,3 +164,13 @@ def test_web_citation_to_an_unfetched_url_is_dropped():
     trace = {}
     _check_citations(answer, ctx, trace)
     assert answer["citations"] == [] and trace["citation_check"]["overridden_to_not_found"] is True
+
+
+def test_azure_rate_limit_gives_a_clear_answer_not_a_500(client, monkeypatch):
+    from app import llm
+
+    def busy(*a, **k):
+        raise llm.RateLimited("429")
+    monkeypatch.setattr(llm, "chat", busy)
+    res = ask(client, "מה זמן התגובה לקריאה דחופה?")
+    assert res["trace"]["rate_limited"] is True and "מגבלת" in res["answer"] and not res["found_in_sources"]
