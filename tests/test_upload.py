@@ -357,6 +357,21 @@ def test_fields_tool_ignores_invented_doc_id(uploaded):
 
 
 @requires_db
+def test_fields_tool_without_scope_does_not_return_every_document(uploaded):
+    """No folder selected: an invented id is treated as a title, never as "give me everything"."""
+    import json as _json
+    from app.agent import tool_get_document_fields
+
+    ctx = {"doc_id": None, "collection": None, "defenses": True, "security": {"pii_masked": {}}, "field_docs": set()}
+    out, detail = tool_get_document_fields({"collection": None, "doc_id": "אחוזה 120"}, ctx)
+    assert detail["ignored_doc_id"] == "אחוזה 120" and detail["documents"] == []   # seed docs have no fields
+    assert "search_documents" in _json.loads(out)["note"]
+    title = next(d["title"] for d in uploaded if d["title"])
+    _, detail = tool_get_document_fields({"collection": None, "doc_id": title}, ctx)
+    assert detail["documents"] and all(d["title"].lower() == title.lower() for d in detail["documents"])
+
+
+@requires_db
 def test_document_text_for_upload_and_seed(uploaded):
     from app.main import document_text
 
