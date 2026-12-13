@@ -68,7 +68,8 @@ def embedding_signature() -> str:
 #   {"content": str|None, "tool_calls": [{"id","name","arguments"}], "usage": {"input","output"}, "estimated": bool}
 
 
-def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, temperature: float) -> dict:
+def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, temperature: float,
+         require_tool: bool = False) -> dict:
     if settings.provider == "mock":
         from app.mock_agent import mock_chat
 
@@ -83,6 +84,8 @@ def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, 
     if tools:
         kwargs["tools"] = tools
         kwargs["parallel_tool_calls"] = False  # required for strict structured outputs
+        if require_tool:
+            kwargs["tool_choice"] = "required"  # no answering from memory before retrieving
     resp = azure_client().chat.completions.create(**kwargs)
     msg = resp.choices[0].message
     return {

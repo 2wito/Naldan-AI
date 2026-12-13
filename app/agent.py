@@ -311,6 +311,8 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
     note = _scope_note(collection, doc_id)
     if note:
         system += "\n" + note
+    # The answer language is decided here from the question, not left to the model.
+    system += "\nשפת התשובה: " + ("English. Answer in English." if _is_english(question) else "עברית.")
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": question_sent},
@@ -319,8 +321,9 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
     estimated = False
     for step in range(1, MAX_STEPS + 1):
         tools = TOOLS if step < MAX_STEPS else None  # last step: force an answer
+        require_tool = step == 1  # always retrieve before answering
         t = time.perf_counter()
-        resp = llm.chat(messages, tools, ANSWER_FORMAT, temperature)
+        resp = llm.chat(messages, tools, ANSWER_FORMAT, temperature, require_tool=require_tool)
         ms = (time.perf_counter() - t) * 1000
         lat["llm_ms"] += ms
         tok["input"] += resp["usage"]["input"]
@@ -330,6 +333,7 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
             "type": "llm",
             "step": step,
             "tools_offered": bool(tools),
+            "tool_choice": "required" if require_tool and tools else "auto" if tools else "none",
             "input_tokens": resp["usage"]["input"],
             "output_tokens": resp["usage"]["output"],
             "cost_usd": chat_cost(resp["usage"]["input"], resp["usage"]["output"]),

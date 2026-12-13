@@ -351,7 +351,8 @@ function renderStep(s) {
     const calls = s.tool_calls.length
       ? `<div>קרא לכלים: ${s.tool_calls.map((c) => `<code>${esc(c.name)}</code>`).join(", ")}</div><pre>${esc(JSON.stringify(s.tool_calls.map((c) => c.arguments), null, 1))}</pre>`
       : `<div>החזיר תשובה סופית (JSON לפי סכמה)</div>`;
-    return `<li class="llm"><div class="step-title">LLM, צעד ${s.step}${s.tools_offered ? "" : " (בלי כלים)"}</div>
+    const choice = s.tool_choice === "required" ? " (חובה לקרוא לכלי)" : s.tools_offered ? "" : " (בלי כלים)";
+    return `<li class="llm"><div class="step-title">LLM, צעד ${s.step}${choice}</div>
       <div class="step-meta">${num(`${fmt.int(s.input_tokens)} in / ${fmt.int(s.output_tokens)} out · ${fmt.usd(s.cost_usd)} · ${fmt.ms(s.latency_ms)}`)}</div>${calls}</li>`;
   }
   let extra = "";
