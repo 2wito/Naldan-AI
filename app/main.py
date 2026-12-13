@@ -194,8 +194,11 @@ def document(doc_id: str):
 def delete_document(doc_id: str):
     with db.pool().connection() as conn:
         row = conn.execute("DELETE FROM documents WHERE id = %s AND source = 'upload' RETURNING id", (doc_id,)).fetchone()
+        exists = row or conn.execute("SELECT 1 FROM documents WHERE id = %s", (doc_id,)).fetchone()
+    if not exists:
+        raise HTTPException(404, "המסמך לא נמצא")
     if not row:
-        raise HTTPException(404, "אפשר למחוק רק קבצים שהועלו")
+        raise HTTPException(403, "אפשר למחוק רק קבצים שהועלו. מסמכי הדוגמה לקריאה בלבד.")
     return {"deleted": doc_id}
 
 

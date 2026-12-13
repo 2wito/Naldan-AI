@@ -4,67 +4,76 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nadlan Copilot</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Hebrew:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta name="theme-color" content="#F5F5F7">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <h1>Nadlan Copilot</h1>
-      <p>עוזר מסמכים לחברת נדל"ן. כל הנתונים במערכת בדויים ולדוגמה בלבד.</p>
-    </div>
-    <div class="status">
-      <span id="provider-badge" class="provider" title="ספק המודל הפעיל">…</span>
-      <span id="user-name" class="user"></span>
+  <header class="appbar">
+    <div class="appbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Nadlan Copilot</h1>
+          <p>עוזר מסמכים לנדל"ן · נתונים לדוגמה בלבד</p>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="מסכים">
+        <button role="tab" aria-selected="true" data-tab="chat">צ'אט</button>
+        <button role="tab" aria-selected="false" data-tab="docs">מסמכים</button>
+        <button role="tab" aria-selected="false" data-tab="how">איך זה עובד</button>
+        <button role="tab" aria-selected="false" data-tab="search">השוואת חיפוש</button>
+        <button role="tab" aria-selected="false" data-tab="tokens">טוקנים</button>
+        <button role="tab" aria-selected="false" data-tab="evals">Evals</button>
+      </nav>
+      <div class="status">
+        <span id="provider-badge" class="provider" title="ספק המודל הפעיל">…</span>
+        <span id="user-name" class="user"></span>
+      </div>
     </div>
   </header>
-
-  <nav class="tabs" role="tablist" aria-label="מסכים">
-    <button role="tab" aria-selected="true" data-tab="chat">צ'אט</button>
-    <button role="tab" aria-selected="false" data-tab="how">איך זה עובד</button>
-    <button role="tab" aria-selected="false" data-tab="search">השוואת חיפוש</button>
-    <button role="tab" aria-selected="false" data-tab="tokens">טוקנים</button>
-    <button role="tab" aria-selected="false" data-tab="evals">Evals</button>
-    <button role="tab" aria-selected="false" data-tab="docs">מסמכים</button>
-  </nav>
 
   <main>
     <!-- 1. Chat + Under the Hood -->
     <section id="tab-chat" class="tab-panel chat-layout" role="tabpanel">
       <div class="chat-col">
         <form id="settings" class="settings" aria-label="הגדרות">
-          <label>שואלים על
-            <select id="scope-collection">
-              <option value="">כל המסמכים</option>
-            </select>
-          </label>
-          <label id="scope-doc-label" hidden>מסמך
-            <select id="scope-doc">
-              <option value="">כל התיקייה</option>
-            </select>
-          </label>
-          <label>מצב חיפוש
-            <select id="mode">
-              <option value="hybrid">hybrid (וקטורי + מילות מפתח)</option>
-              <option value="hybrid_raw">hybrid_raw (בלי טיפול בעברית)</option>
-              <option value="vector">vector</option>
-              <option value="keyword">keyword (עם הסרת תחיליות)</option>
-              <option value="keyword_raw">keyword_raw</option>
-            </select>
-          </label>
-          <label>Temperature <output id="temp-val">0.2</output>
-            <input id="temperature" type="range" min="0" max="1.5" step="0.1" value="0.2">
-          </label>
-          <label>top_k
-            <input id="top_k" type="number" min="1" max="10" value="5">
-          </label>
-          <label class="switch">
-            <input id="defenses" type="checkbox" checked>
-            <span class="switch-track" aria-hidden="true"></span>
-            <span>הגנות <b id="defenses-state">פעילות</b></span>
-          </label>
+          <div class="settings-row">
+            <label class="field">שואלים על
+              <select id="scope-collection">
+                <option value="">כל המסמכים</option>
+              </select>
+            </label>
+            <label id="scope-doc-label" class="field" hidden>מסמך
+              <select id="scope-doc">
+                <option value="">כל התיקייה</option>
+              </select>
+            </label>
+            <label class="switch">
+              <input id="defenses" type="checkbox" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+              <span>הגנות <b id="defenses-state">פעילות</b></span>
+            </label>
+          </div>
+          <details class="advanced">
+            <summary>הגדרות מתקדמות</summary>
+            <div class="settings-row">
+              <label class="field">מצב חיפוש
+                <select id="mode">
+                  <option value="hybrid">hybrid (וקטורי + מילות מפתח)</option>
+                  <option value="hybrid_raw">hybrid_raw (בלי טיפול בעברית)</option>
+                  <option value="vector">vector</option>
+                  <option value="keyword">keyword (עם הסרת תחיליות)</option>
+                  <option value="keyword_raw">keyword_raw</option>
+                </select>
+              </label>
+              <label class="field field-range">Temperature <output id="temp-val">0.2</output>
+                <input id="temperature" type="range" min="0" max="1.5" step="0.1" value="0.2">
+              </label>
+              <label class="field field-num">top_k
+                <input id="top_k" type="number" min="1" max="10" value="5">
+              </label>
+            </div>
+          </details>
         </form>
 
         <div id="scope-samples" class="samples" aria-label="שאלות על התיקייה שנבחרה" hidden>
@@ -87,13 +96,18 @@
         </div>
 
         <div id="messages" class="messages" aria-live="polite">
-          <p class="empty">שאלו שאלה על החוזים, הנהלים, הפרויקטים או העסקאות. כל תשובה מגיעה עם מקור.</p>
+          <div class="empty welcome">
+            <h2>במה אפשר לעזור?</h2>
+            <p>שאלו על החוזים, הנהלים, הפרויקטים או העסקאות, בעברית או באנגלית. כל תשובה מגיעה עם המקור שלה, ובצד אפשר לראות בדיוק מה קרה מאחוריה.</p>
+          </div>
         </div>
 
         <form id="ask" class="ask">
           <label for="question" class="visually-hidden">שאלה</label>
-          <textarea id="question" rows="2" placeholder="למשל: מה גובה הערבות בחוזה באחוזה 120?" required></textarea>
-          <button type="submit" class="primary">שאל</button>
+          <textarea id="question" rows="1" placeholder="שאלו שאלה…" required></textarea>
+          <button type="submit" class="send" aria-label="שליחה">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </form>
       </div>
 
@@ -422,5 +436,6 @@ WHERE city = :city
   </dialog>
 
   <script src="app.js"></script>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
 </body>
 </html>

@@ -16,6 +16,16 @@ const fmt = {
 };
 const num = (s) => `<span class="num">${s}</span>`;
 
+// Short, non-blocking messages instead of alert().
+function toast(message, kind = "info") {
+  const el = document.createElement("div");
+  el.className = `toast ${kind}`;
+  el.setAttribute("role", kind === "error" ? "alert" : "status");
+  el.textContent = message;
+  $("#toasts").appendChild(el);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, kind === "error" ? 6000 : 3500);
+}
+
 async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const res = await fetch(`/api${path}`, opts);
@@ -132,6 +142,9 @@ $$(".samples .chip").forEach((c) =>
   })
 );
 $("#ask").addEventListener("submit", (e) => { e.preventDefault(); ask(); });
+const qBox = $("#question");
+const growQuestion = () => { qBox.style.height = "auto"; qBox.style.height = `${Math.min(qBox.scrollHeight, 160)}px`; };
+qBox.addEventListener("input", growQuestion);
 $("#question").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
 });
@@ -139,6 +152,7 @@ $("#question").addEventListener("keydown", (e) => {
 function addMsg(cls, html) {
   const box = $("#messages");
   $(".empty", box)?.remove();
+  $(".chat-col").classList.add("has-messages");  // suggestions shrink to one row
   const div = document.createElement("div");
   div.className = `msg ${cls}`;
   div.innerHTML = html;
@@ -155,7 +169,8 @@ async function ask() {
   $("#ask button").disabled = true;
   addMsg("user", esc(q));
   $("#question").value = "";
-  const pending = addMsg("bot pending", "חושב…");
+  growQuestion();
+  const pending = addMsg("bot pending", '<span class="typing" aria-label="חושב"><i></i><i></i><i></i></span>');
   const body = {
     question: q,
     mode: $("#mode").value,
@@ -584,7 +599,7 @@ async function deleteFolder(name) {
   try {
     await apiSend("DELETE", `/collections/${encodeURIComponent(name)}`);
     await loadFolders("demo");
-  } catch (err) { alert(err.message); }
+  } catch (err) { toast(err.message, "error"); }
 }
 
 // Upload: one file at a time, so each gets its own status line and errors stay separate.
@@ -731,7 +746,7 @@ async function showDoc(id) {
       await apiSend("DELETE", `/documents/${encodeURIComponent(doc.id)}`);
       delete docCache[doc.id];
       await loadFolders(doc.collection);
-    } catch (err) { alert(err.message); }
+    } catch (err) { toast(err.message, "error"); }
   });
 }
 
