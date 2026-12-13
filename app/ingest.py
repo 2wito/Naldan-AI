@@ -22,6 +22,7 @@ from app.chunking import chunk_text, parse_document
 from app.config import DATA_DIR, DOCS_DIR, settings
 from app.extraction import extract_fields
 from app.llm import embed_texts, embedding_signature
+from app.ocr import ocr_cost
 from app.parsing import detect_language, extract_text
 from app.security import detect_injection, mask_pii
 from app.tokens import count_tokens, embedding_cost
@@ -156,6 +157,13 @@ def ingest_upload(filename: str, data: bytes, collection: str) -> dict:
     t = time.perf_counter()
     parsed = extract_text(filename, data)  # raises ParseError with a Hebrew message
     language = detect_language(parsed.text)
+    ocr_cost_usd = 0.0
+    if parsed.ocr:  # scanned file: OCR is its own step, with confidence and cost
+        r = parsed.ocr
+        ocr_cost_usd = ocr_cost(r.pages)
+        steps.append({"step": "ocr", "model": "prebuilt-read", "pages": r.pages, "words": r.words,
+                      "avg_confidence": r.avg_confidence, "low_confidence_words": r.low_confidence_words,
+                      "cost_usd": round(ocr_cost_usd, 6), "ms": r.ms})
     steps.append({"step": "parse", "kind": parsed.kind, "pages": parsed.pages, "chars": len(parsed.text),
                   "language": language, "notes": parsed.notes, "ms": round((time.perf_counter() - t) * 1000, 1)})
 
@@ -196,7 +204,7 @@ def ingest_upload(filename: str, data: bytes, collection: str) -> dict:
 
     processing = {
         "steps": steps,
-        "total_cost_usd": round(extraction["cost_usd"] + embedding_cost(emb_tokens), 8),
+        "total_cost_usd": round(extraction["cost_usd"] + embedding_cost(emb_tokens) + ocr_cost_usd, 8),
         "total_ms": round((time.perf_counter() - t0) * 1000, 1),
     }
     fields_doc = {"fields": extraction["fields"], "other_fields": extraction["other_fields"]}

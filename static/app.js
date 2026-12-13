@@ -109,6 +109,7 @@ async function fillHow(cfg) {
   set("app_cell", cloud ? appWhere : "לא בשימוש כרגע: האתר רץ מקומית");
   set("llm_cell", azure ? `${llmWhere}. ${cfg.chat_model} ו-${cfg.embedding_model}` : "לא בשימוש כרגע: מצב Mock");
   set("db_cell", d.database && d.database.startsWith("Azure") ? `${dbWhere}. Flexible Server, Burstable B1ms, PostgreSQL 16` : "לא בשימוש כרגע: Docker מקומי");
+  set("ocr_cell", d.ocr ? `פעיל${d.ocr_region ? `, ${regionName(d.ocr_region)}` : ""}. מודל prebuilt-read` : "לא מוגדר כאן: קבצים סרוקים נדחים");
   set("auth_cell", d.auth_required ? "פעיל: נדרשת התחברות" : "כבוי כרגע: האתר פתוח");
 
   // Explain the split regions only when they actually differ.
@@ -530,6 +531,7 @@ async function loadFolders(select) {
     const res = await api("/collections");
     folders = res.collections;
     limits = res.limits;
+    $("#ocr-state").textContent = limits.ocr ? "OCR פעיל: סריקות ותמונות נקראות אוטומטית." : "OCR לא מוגדר בסביבה הזו: סריקות ותמונות יידחו.";
   } catch (err) {
     $("#folder-list").innerHTML = `<li class="miss">שגיאה: ${esc(err.message)}</li>`;
     return;
@@ -634,8 +636,8 @@ async function runUploads(folder, items) {
     const li = document.createElement("li");
     li.innerHTML = `<b>${esc(item.label)}</b><span class="st">קורא, מחלץ שדות ושומר במאגר…</span>`;
     $("#upload-status").prepend(li);
-    if (item.skip) {
-      $(".st", li).textContent = "כבר נמצא בתיקייה";
+    if (item.skip || item.skipReason) {
+      $(".st", li).textContent = item.skip ? "כבר נמצא בתיקייה" : item.skipReason;
       continue;
     }
     if (item.tooBig) {
@@ -647,7 +649,8 @@ async function runUploads(folder, items) {
       const res = await item.send();
       const st = Object.fromEntries(res.processing.steps.map((x) => [x.step, x]));
       li.classList.add("ok");
-      $(".st", li).innerHTML = `${num(`${st.extract.fields}`)} שדות (${num(`${st.extract.verified}`)} מאומתים) · ${num(`${st.chunk.chunks}`)} קטעים · ${num(fmt.usd(res.processing.total_cost_usd))} · ${num(fmt.ms(res.processing.total_ms))}`;
+      const ocrNote = st.ocr ? `OCR ${Math.round(st.ocr.avg_confidence * 100)}% · ` : "";
+      $(".st", li).innerHTML = `${ocrNote}${num(`${st.extract.fields}`)} שדות (${num(`${st.extract.verified}`)} מאומתים) · ${num(`${st.chunk.chunks}`)} קטעים · ${num(fmt.usd(res.processing.total_cost_usd))} · ${num(fmt.ms(res.processing.total_ms))}`;
       li.addEventListener("click", () => showDoc(res.id));
     } catch (err) {
       li.classList.add("err");
@@ -677,6 +680,7 @@ $("#samples-btn").addEventListener("click", async () => {
   await runUploads(info.folder, info.files.map((f) => ({
     label: `${f.title} (${f.kind})`,
     skip: have.has(f.name),
+    skipReason: f.requires_ocr && !info.ocr ? "דורש OCR (Azure Document Intelligence), לא מוגדר בסביבה הזו" : null,
     send: () => api(`/samples/${encodeURIComponent(f.name)}`, { name: info.folder }),
   })));
   const first = $("#docs-list button");
@@ -710,6 +714,7 @@ async function showDoc(id) {
       <td>${o.verified ? '<span class="tag good">נמצא בטקסט</span>' : '<span class="tag warn">לא אומת</span>'}</td></tr>`).join("");
   const steps = upload && doc.processing ? doc.processing.steps : [];
   const stepTxt = {
+    ocr: (x) => `OCR: ${num(esc(x.model))}, ${x.pages} עמודים, ${num(fmt.int(x.words))} מילים, ביטחון ממוצע ${num(`${Math.round(x.avg_confidence * 100)}%`)}${x.low_confidence_words ? `, <span class="tag warn">${x.low_confidence_words} מילים בביטחון נמוך</span>` : ""}, ${num(fmt.usd(x.cost_usd))}, ${num(fmt.ms(x.ms))}`,
     parse: (x) => `קריאה: ${esc(x.kind.toUpperCase())}${x.pages ? `, ${x.pages} עמודים` : ""}, ${num(fmt.int(x.chars))} תווים, שפה: ${esc(LANGS[x.language] || x.language)}${x.notes.length ? `. ${esc(x.notes.join(". "))}` : ""}`,
     extract: (x) => `חילוץ שדות: ${num(esc(x.model))}, ${num(`${fmt.int(x.input_tokens)} in / ${fmt.int(x.output_tokens)} out`)}${x.estimated ? " (הערכה)" : ""}, ${num(fmt.usd(x.cost_usd))}, ${num(fmt.ms(x.ms))}. ${x.verified} שדות נמצאו בטקסט, ${x.unverified} לא אומתו`,
     chunk: (x) => `חלוקה לקטעים: ${x.strategy === "sections" ? "לפי סעיפים" : "לפי פסקאות (לא נמצאו כותרות)"}, ${x.chunks} קטעים, ${num(fmt.int(x.tokens))} טוקנים${x.suspicious ? `, <span class="tag danger">${x.suspicious} חשודים</span>` : ""}`,

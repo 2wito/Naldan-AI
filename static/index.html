@@ -236,6 +236,10 @@
                 <td>שומר את המסמכים, הקטעים, הווקטורים והעסקאות.</td>
                 <td data-how="db_cell">–</td>
                 <td>DB אחד לווקטורים, לחיפוש טקסט ולנתונים טבלאיים, עם ההרחבה pgvector. SQL רגיל לעסקאות.</td></tr>
+              <tr><td>Azure AI Document Intelligence</td>
+                <td>OCR: קורא טקסט מ-PDF סרוק ומתמונות, כולל עברית, עם ציון ביטחון לכל מילה.</td>
+                <td data-how="ocr_cell">–</td>
+                <td>שירות OCR ייעודי ולא LLM: מדויק יותר במספרים ובשמות, ולא "משלים" טקסט שלא כתוב. השכבה החינמית F0 נותנת 500 עמודים בחודש.</td></tr>
               <tr><td>App Service Authentication</td>
                 <td>התחברות עם חשבון Microsoft לפני שהבקשה מגיעה לאפליקציה.</td>
                 <td data-how="auth_cell">–</td>
@@ -409,15 +413,16 @@ WHERE city = :city
             <p id="folder-error" class="form-error" role="alert" hidden></p>
             <div class="samples-offer">
               <button type="button" id="samples-btn" class="secondary">טעינת קבצים לדוגמה</button>
-              <p>4 מסמכים בדויים: חוזה שכירות בעברית (MD), חוזה שכירות באנגלית (PDF), חוזה מכר (DOCX) ונוהל תחזוקה (TXT). הם נכנסים לתיקייה "קבצים לדוגמה" ועוברים את אותו תהליך כמו קובץ שמעלים.</p>
+              <p>5 מסמכים בדויים: חוזה שכירות בעברית (MD), חוזה שכירות באנגלית (PDF), חוזה מכר (DOCX), נוהל תחזוקה (TXT) ונספח שכירות סרוק (PDF, דורש OCR). הם נכנסים לתיקייה "קבצים לדוגמה" ועוברים את אותו תהליך כמו קובץ שמעלים.</p>
             </div>
           </section>
 
           <section id="upload-box" class="upload-box" hidden>
             <label id="dropzone" class="dropzone" for="file-input">
-              <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt,.md">
+              <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt,.md,.jpg,.jpeg,.png">
               <b>העלאת קבצים לתיקייה <span id="upload-target"></span></b>
-              <span>גררו לכאן או לחצו לבחירה. PDF, DOCX, TXT או MD, עד <span id="upload-max"></span>MB לקובץ.</span>
+              <span>גררו לכאן או לחצו לבחירה. PDF, DOCX, TXT, MD, ותמונות או סריקות (JPG, PNG, PDF סרוק). עד <span id="upload-max"></span>MB לקובץ.</span>
+              <span id="ocr-state" class="ocr-state"></span>
             </label>
             <ul id="upload-status" class="upload-status" aria-live="polite"></ul>
             <p id="upload-quota" class="upload-quota"></p>

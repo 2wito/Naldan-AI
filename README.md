@@ -51,6 +51,7 @@ flowchart LR
 | Evals, precision/recall | טאב Evals: precision@k, recall@k, MRR לכל שיטה, פילוח prefix, hit/miss לכל שאלה | `evals.py` |
 | Cloud + Auth | סקריפט דיפלוי ל-App Service, Easy Auth, `REQUIRE_AUTH` | `deploy/`, `main.py` |
 | העלאת קבצים | טאב מסמכים: תיקיות, העלאת PDF/DOCX/TXT/MD, "תהליך העיבוד" (קריאה, חילוץ, קטעים, embeddings) | `parsing.py`, `ingest.py` |
+| OCR (קבצים סרוקים) | העלאת PDF סרוק או צילום (JPG/PNG): צעד "OCR" בתהליך העיבוד, עם ביטחון ממוצע ומילים בביטחון נמוך | `ocr.py`, `parsing.py` |
 | חילוץ שדות (Information Extraction) | טבלת השדות במסמך: ערך + ציטוט מדויק + "נמצא בטקסט"/"לא אומת" | `extraction.py` |
 | Grounding | השרת מחפש כל ציטוט בטקסט; שדה בלי ציטוט אמיתי מסומן "לא אומת" | `extraction.py` |
 | Metadata filtering | בחירת תיקייה/מסמך בצ'אט; צעד החיפוש מציין את הטווח ואת הסריקה המדויקת במקום HNSW | `retrieval.py` |
@@ -128,6 +129,7 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
   ```
 - **Budget alert:** בפורטל, Cost Management ← Budgets ← Add, על ה-resource group, עם התראה במייל ב-50% וב-90%.
 - **עצירת ה-DB כשלא בשימוש:** `az postgres flexible-server stop -n <pg-name> -g rg-nadlan-copilot` (השרת חוזר לפעול אוטומטית אחרי 7 ימים).
+- **OCR לקבצים סרוקים:** `pwsh -File .\deploy\setup-ocr.ps1` יוצר Azure AI Document Intelligence (שכבה חינמית F0) ומכניס את ה-endpoint והמפתח להגדרות האתר, בלי להדפיס אותם. `-WriteLocalEnv` מוסיף אותם גם ל-`.env` המקומי. הסקריפט הראשי מריץ את זה אוטומטית (אלא אם `-SkipOcr`).
 - **מחיקת הכול:** `az group delete -n rg-nadlan-copilot --yes`
 
 ### עלות משוערת (לחודש, הערכה בלבד)
@@ -137,6 +139,7 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 | App Service | B1 Linux | כ-$13 |
 | PostgreSQL Flexible Server | B1ms + 32GB | כ-$15–20 (פחות כשהשרת עצור) |
 | Azure OpenAI | gpt-4.1-mini + embeddings, לפי שימוש | סנטים בודדים לעשרות שאלות בדמו |
+| Document Intelligence | F0 | חינם: 500 עמודים בחודש (S0: כ-$1.50 ל-1,000 עמודים) |
 
 המחירים משתנים לפי אזור וזמן. **לבדוק ב-[Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/)**. גם מחירי הטוקנים ב-`.env.example` הם הערכה שיש לאמת.
 
@@ -194,9 +197,11 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 
 ## העלאת מסמכים משלכם
 
-בטאב **מסמכים** יוצרים תיקייה (למשל `LA`) ומעלים אליה חוזים: PDF, DOCX, TXT או MD, בעברית או באנגלית. לכל קובץ:
+בטאב **מסמכים** יוצרים תיקייה (למשל `LA`) ומעלים אליה חוזים: PDF, DOCX, TXT, MD, וגם סריקות ותמונות (PDF סרוק, JPG, PNG), בעברית או באנגלית. לכל קובץ:
 
-1. **קריאה** (`parsing.py`): pypdf ל-PDF, קריאת ה-XML של DOCX, וזיהוי קידוד ב-TXT. שורות עברית הפוכות (קורה ב-PDF) מזוהות ומתוקנות. PDF סרוק נדחה, כי צריך OCR.
+1. **קריאה** (`parsing.py`): pypdf ל-PDF, קריאת ה-XML של DOCX, וזיהוי קידוד ב-TXT. שורות עברית הפוכות (קורה ב-PDF) מזוהות ומתוקנות. קובץ Word ישן (DOC) נדחה עם הנחיה לשמור כ-DOCX.
+   **PDF סרוק או תמונה** עוברים **OCR** (`ocr.py`) ב-Azure AI Document Intelligence, מודל `prebuilt-read`, דרך ה-REST API. PDF נחשב סרוק כשכמעט אין בו שכבת טקסט. ה-OCR מחזיר ביטחון לכל מילה: הממוצע ומספר המילים בביטחון נמוך (מתחת ל-80%) מוצגים בתהליך העיבוד. משם הטקסט עובר את אותו תהליך כמו כל קובץ, כולל בדיקת העיגון של השדות. עד 10 עמודים לקובץ סרוק. בשכבה החינמית (F0) נקראים רק 2 העמודים הראשונים, והמערכת אומרת את זה. בלי OCR מוגדר (למשל מקומית במצב mock), סריקות נדחות עם הודעה ברורה.
+   **למה שירות OCR ייעודי ולא מודל שפה עם תמונה:** הוא מדויק יותר במספרים, בתאריכים ובת"ז, מחזיר ציון ביטחון, ולא "משלים" טקסט שלא כתוב בעמוד.
 2. **מיסוך PII** לפני כל שליחה למודל.
 3. **חילוץ שדות** (`extraction.py`): קריאה אחת ל-LLM עם `json_schema` strict. 18 שדות קבועים (שכר דירה, פיקדון, תאריכים, צדדים, חיות מחמד...) ועוד שדות חופשיים, לכל אחד ערך + ציטוט. במצב mock: כללי regex בעברית ובאנגלית.
 4. **בדיקת עיגון:** כל ציטוט נבדק מול הטקסט (אחרי נרמול רווחים ומרכאות). מה שלא נמצא מסומן "לא אומת".
@@ -204,7 +209,7 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 
 בצ'אט בוחרים "שואלים על" תיקייה או מסמך. השרת אוכף את הטווח גם על החיפוש וגם על `get_document_fields`, כך שהמודל לא יכול לבקש מסמכים מחוץ לו. עם סינון, החיפוש הווקטורי סורק את השורות המסוננות במקום אינדקס HNSW: עם HNSW הסינון קורה אחרי השליפה, ובתיקייה קטנה הוא היה מחזיר כמעט כלום.
 
-**קבצים לדוגמה:** הכפתור "טעינת קבצים לדוגמה" בטאב מסמכים מעלה 4 מסמכים בדויים לתיקייה "קבצים לדוגמה": חוזה שכירות בעברית (MD), חוזה שכירות באנגלית (PDF), חוזה מכר בעברית (DOCX) ונוהל תחזוקה באנגלית (TXT). הם עוברים בדיוק את אותו תהליך כמו קובץ שמעלים, כך שאפשר להדגים את כל הזרימה בלי מסמכים אמיתיים. הקבצים נמצאים ב-`data/samples/` ונבנים מחדש עם `python scripts/make_samples.py`.
+**קבצים לדוגמה:** הכפתור "טעינת קבצים לדוגמה" בטאב מסמכים מעלה 5 מסמכים בדויים לתיקייה "קבצים לדוגמה": חוזה שכירות בעברית (MD), חוזה שכירות באנגלית (PDF), חוזה מכר בעברית (DOCX), נוהל תחזוקה באנגלית (TXT), ונספח חידוש שכירות **סרוק** בעברית (PDF של תמונה בלבד, בלי שכבת טקסט). את הסרוק מדלגים כשאין OCR. הם עוברים בדיוק את אותו תהליך כמו קובץ שמעלים, כך שאפשר להדגים את כל הזרימה בלי מסמכים אמיתיים. הקבצים נמצאים ב-`data/samples/` ונבנים מחדש עם `python scripts/make_samples.py`.
 
 **מגבלות באתר הפתוח:** עד 5MB לקובץ, עד 30 קבצים שהועלו בסך הכול, עד 20 תיקיות. "מסמכי דוגמה" לקריאה בלבד, וה-Evals רצים רק עליה. קבצים שהועלו נשמרים במלואם ב-DB, אז אל תעלו מסמכים עם פרטים אישיים אמיתיים כל עוד האתר פתוח בלי התחברות.
 
@@ -217,7 +222,7 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 - **Evals:** LLM-as-judge לאיכות התשובות (נאמנות למקור, שלמות), ולא רק מדדי שליפה; הרצה ב-CI על כל שינוי בפרומפט.
 - **תפעול:** לוגים וטלמטריה (Application Insights), rate limiting, streaming של תשובות, קליטת מסמכים בתהליך רקע ולא בעלייה.
 - **MCP:** שרת MCP שחושף את `search_documents` ו-`query_deals`, כדי שכל סוכן (למשל Claude Desktop או Copilot) יוכל להשתמש באותם כלים.
-- **מסמכים:** OCR (Azure AI Document Intelligence) ל-PDF סרוקים ולטבלאות; עיבוד ברקע עם תור במקום בתוך הבקשה; סכמת שדות לכל סוג מסמך; Blob Storage לקובץ המקורי.
+- **מסמכים:** מודל `prebuilt-layout` לטבלאות ולתיבות סימון בחוזים סרוקים; הדגשת מילים בביטחון נמוך על תמונת העמוד; עיבוד ברקע עם תור במקום בתוך הבקשה; סכמת שדות לכל סוג מסמך; Blob Storage לקובץ המקורי.
 - **ב-POC הזה:** ספירת טוקנים במצב mock היא הערכה; הסוכן ב-mock מבוסס כללים ולא מבין שפה; מחירים לא מאומתים.
 
 ## מבנה הפרויקט
@@ -225,10 +230,10 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 ```
 app/        main.py, config.py, llm.py, mock_agent.py, hebrew.py, chunking.py, db.py,
             retrieval.py, agent.py, security.py, tokens.py, evals.py, ingest.py,
-            parsing.py (קריאת קבצים), extraction.py (חילוץ שדות)
+            parsing.py (קריאת קבצים), ocr.py (OCR לסריקות), extraction.py (חילוץ שדות)
 static/     index.html, app.js, style.css
 data/       docs/*.md, deals.csv, golden_set.json, samples/ (קבצים לדוגמה להעלאה)
 scripts/    generate_deals.py, make_samples.py
-tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB), upload (DB)
-deploy/     azure-deploy.ps1, setup-github-deploy.ps1
+tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB), upload (DB), ocr (שירות מדומה)
+deploy/     azure-deploy.ps1, setup-github-deploy.ps1, setup-ocr.ps1
 ```

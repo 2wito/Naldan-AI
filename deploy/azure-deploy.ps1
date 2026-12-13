@@ -48,7 +48,9 @@ param(
   [string]$EmbeddingModel = "text-embedding-3-small",
   [string]$EmbeddingModelVersion = "1",
   [string]$EmbeddingSku = "GlobalStandard",  # swedencentral offers only GlobalStandard/DataZoneStandard
-  [int]$EmbeddingCapacity = 10
+  [int]$EmbeddingCapacity = 10,
+  # OCR for scanned files (Azure AI Document Intelligence, free F0 tier). -SkipOcr to leave it out.
+  [switch]$SkipOcr
 )
 
 $ErrorActionPreference = "Stop"
@@ -255,6 +257,11 @@ Step "Done"
 Write-Host "App:    $Url"
 Write-Host "Health: $Url/api/health   (first start ingests the documents; give it a minute)"
 Write-Host ""
+if (-not $SkipOcr) {
+  # Same resource and settings as running deploy/setup-ocr.ps1 on its own.
+  & (Join-Path $PSScriptRoot "setup-ocr.ps1") -ResourceGroup $ResourceGroup -AppName $AppName -Location $Location -Force
+}
+
 Write-Host "Next steps (see README):"
 Write-Host "  1. Portal > $AppName > Authentication > Add identity provider (Microsoft or Google)."
 Write-Host "  2. Then: az webapp config appsettings set -n $AppName -g $ResourceGroup --settings REQUIRE_AUTH=true --output none"

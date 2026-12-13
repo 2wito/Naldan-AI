@@ -135,7 +135,9 @@ check("folder: hebrew name allowed", status(post("/collections", json={"name": "
 c.delete(f"{API}/collections/בדיקה QA")
 
 # ------------------------------------------------------------------ uploads
-check("upload: unsupported extension", status(upload("photo.png", b"\x89PNG" + b"0" * 100), 400))
+check("upload: unsupported extension", status(upload("photo.gif", b"GIF89a" + b"0" * 100), 400))
+check("upload: fake png rejected", status(upload("photo.png", b"not an image" * 20), 400))
+check("upload: old .doc gets a hint", "DOCX" in upload("old.doc", b"x" * 200).text)
 check("upload: empty file", status(upload("empty.txt", b""), 400))
 check("upload: too short", status(upload("tiny.txt", b"hello"), 400))
 check("upload: > 5MB -> 413", status(upload("big.txt", b"a" * (5 * 1024 * 1024 + 10)), 413))
@@ -168,7 +170,8 @@ if doc_id:
 
 # ------------------------------------------------------------------ samples
 s = c.get(API + "/samples").json()
-check("samples: 4 listed", len(s.get("files", [])) == 4)
+check("samples: 5 listed (one scanned)", len(s.get("files", [])) == 5
+      and sum(bool(f.get("requires_ocr")) for f in s["files"]) == 1)
 for bad in ("..%2F..%2F.env", "app.py", "nope.txt"):  # 405: an encoded slash never reaches the handler
     check(f"samples: {bad} refused", status(post(f"/samples/{bad}", json={"name": FOLDER}), 404, 405))
 r = post(f"/samples/{s['files'][0]['name']}", json={"name": FOLDER})

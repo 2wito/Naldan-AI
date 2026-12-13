@@ -13,6 +13,7 @@ from app import db
 from app.agent import run_chat
 from app.config import ROOT, deployment_info, settings
 from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload
+from app.ocr import ocr_available
 from app.parsing import ALLOWED_EXTENSIONS, ParseError
 from app.retrieval import MODES, search
 from app.tokens import ENCODING_NAME, count_tokens, token_breakdown
@@ -217,7 +218,7 @@ def collections():
     return {
         "collections": [{"name": n, "documents": d, "uploads": u, "builtin": n == SEED_COLLECTION} for n, d, u in rows],
         "limits": {"max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024), "max_uploaded_docs": MAX_UPLOADED_DOCS,
-                   "uploaded_docs": uploaded, "extensions": sorted(ALLOWED_EXTENSIONS)},
+                   "uploaded_docs": uploaded, "extensions": sorted(ALLOWED_EXTENSIONS), "ocr": ocr_available()},
     }
 
 
@@ -288,6 +289,7 @@ SAMPLES = {  # file name -> how the UI describes it
     "lease_austin_en.pdf": {"title": "Lease agreement, Austin", "language": "en"},
     "sale_herzliya_he.docx": {"title": "חוזה מכר דירה, הרצליה", "language": "he"},
     "maintenance_procedure_en.txt": {"title": "Maintenance procedure", "language": "en"},
+    "lease_renewal_scanned_he.pdf": {"title": "נספח חידוש שכירות, סרוק", "language": "he", "requires_ocr": True},
 }
 
 
@@ -298,7 +300,7 @@ def list_samples():
         path = SAMPLES_DIR / name
         if path.exists():
             out.append({"name": name, "kind": path.suffix.lstrip(".").upper(), "size": path.stat().st_size, **meta})
-    return {"folder": SAMPLE_FOLDER, "files": out}
+    return {"folder": SAMPLE_FOLDER, "files": out, "ocr": ocr_available()}
 
 
 @api.post("/samples/{name}")

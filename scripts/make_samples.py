@@ -2,10 +2,12 @@
 
 All four are fictional: people, companies and addresses are invented, and every
 file says so. They cover the formats and languages the upload path supports:
-a Hebrew lease (MD), an English lease (PDF), a Hebrew sale contract (DOCX) and an
-English maintenance procedure (TXT).
+a Hebrew lease (MD), an English lease (PDF), a Hebrew sale contract (DOCX), an
+English maintenance procedure (TXT), and a scanned Hebrew lease-renewal addendum:
+an image-only PDF with no text layer, which needs OCR.
 
 Run: python scripts/make_samples.py   (output is committed; rerun after editing)
+The scanned file needs two dev-only packages: pip install pillow python-bidi
 """
 import io
 import zipfile
@@ -218,12 +220,78 @@ def make_docx(paragraphs: list[str]) -> bytes:
     return buf.getvalue()
 
 
+RENEWAL_SCANNED_HE = [
+    ("title", "נספח לחוזה שכירות - חידוש לתקופת האופציה"),
+    ("small", "מסמך לדוגמה בלבד. כל השמות, הכתובות והפרטים בדויים."),
+    ("", ""),
+    ("body", "נספח זה נחתם ביום 20/05/2027 ומצורף לחוזה השכירות מיום 15/07/2026."),
+    ("body", "המשכיר: אורי דוגמני"),
+    ("body", "השוכרת: מיכל בדיונית"),
+    ("body", "הנכס: רחוב הדוגמה 14, דירה 9, רמת גן."),
+    ("", ""),
+    ("head", "1. חידוש התקופה"),
+    ("body", "השוכרת מימשה את האופציה. תקופת השכירות מוארכת ב-12 חודשים,"),
+    ("body", "מיום 01/08/2027 ועד יום 31/07/2028."),
+    ("", ""),
+    ("head", "2. דמי שכירות"),
+    ("body", "דמי השכירות החודשיים בתקופת האופציה הם 7,450 ש\"ח,"),
+    ("body", "וישולמו ב-1 לכל חודש בהעברה בנקאית."),
+    ("", ""),
+    ("head", "3. פיקדון"),
+    ("body", "הפיקדון יוגדל ל-14,900 ש\"ח. ההפרש ישולם עד 01/08/2027."),
+    ("", ""),
+    ("head", "4. שאר התנאים"),
+    ("body", "כל יתר תנאי החוזה המקורי נשארים בתוקף ללא שינוי."),
+    ("", ""),
+    ("body", "חתימת המשכיר: ____________        חתימת השוכרת: ____________"),
+]
+
+
+def make_scanned_pdf(lines: list[tuple[str, str]]) -> bytes:
+    """Render text to a slightly rotated, noisy grayscale page and save it as an image-only PDF."""
+    import random
+
+    from bidi.algorithm import get_display  # Pillow draws left to right: reorder Hebrew to visual order
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    width, height, margin = 1240, 1754, 110  # A4 at 150 dpi
+    fonts = {
+        "title": ImageFont.truetype("arialbd.ttf", 40),
+        "head": ImageFont.truetype("arialbd.ttf", 32),
+        "body": ImageFont.truetype("arial.ttf", 30),
+        "small": ImageFont.truetype("arial.ttf", 24),
+    }
+    page = Image.new("L", (width, height), 246)
+    draw = ImageDraw.Draw(page)
+    y = margin
+    for style, text in lines:
+        if not text:
+            y += 26
+            continue
+        font = fonts[style]
+        visual = get_display(text)
+        w = draw.textlength(visual, font=font)
+        x = (width - w) / 2 if style == "title" else width - margin - w  # right-aligned, like a Hebrew page
+        draw.text((x, y), visual, font=font, fill=35)
+        y += int(font.size * 1.65)
+    rng = random.Random(7)  # fixed seed: the committed file does not change on every run
+    noise = page.load()
+    for _ in range(9000):  # scanner speckles
+        px, py = rng.randrange(width), rng.randrange(height)
+        noise[px, py] = rng.choice((150, 190, 215))
+    page = page.rotate(0.8, resample=Image.BICUBIC, fillcolor=246).filter(ImageFilter.GaussianBlur(0.6))
+    buf = io.BytesIO()
+    page.convert("RGB").save(buf, "PDF", resolution=150)
+    return buf.getvalue()
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "lease_ramat_gan_he.md").write_text(LEASE_HE, encoding="utf-8")
     (OUT / "lease_austin_en.pdf").write_bytes(make_pdf(LEASE_EN))
     (OUT / "sale_herzliya_he.docx").write_bytes(make_docx(SALE_HE))
     (OUT / "maintenance_procedure_en.txt").write_text(PROCEDURE_EN, encoding="utf-8")
+    (OUT / "lease_renewal_scanned_he.pdf").write_bytes(make_scanned_pdf(RENEWAL_SCANNED_HE))
     for p in sorted(OUT.iterdir()):
         print(f"{p.name:32} {p.stat().st_size:>6} bytes")
 

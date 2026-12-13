@@ -1,7 +1,7 @@
-"""Text extraction from uploaded files: PDF, DOCX, TXT/MD.
+"""Text extraction from uploaded files: PDF, DOCX, TXT/MD, and photos (JPG/PNG).
 
 Returns plain text plus notes about what was done, shown in the UI.
-Scanned PDFs (images only) are rejected: they need OCR, which is out of scope here.
+Scanned PDFs and photos go through OCR (app/ocr.py) when it is configured, and are rejected otherwise.
 """
 import io
 import re
@@ -9,8 +9,12 @@ import zipfile
 from dataclasses import dataclass, field
 from xml.etree import ElementTree
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+from app import ocr as ocr_service
+
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"} | IMAGE_EXTENSIONS
 MAX_PAGES = 60
+MAX_OCR_PAGES = 10
 MIN_CHARS_PER_PAGE = 40  # below this a PDF is probably scanned images
 
 HEB_RE = re.compile(r"[א-ת]")
@@ -33,6 +37,7 @@ class ParsedFile:
     kind: str
     pages: int | None = None
     notes: list[str] = field(default_factory=list)
+    ocr: ocr_service.OcrResult | None = None
 
 
 def detect_language(text: str) -> str:
@@ -87,7 +92,10 @@ def _parse_pdf(data: bytes) -> ParsedFile:
         raise ParseError(f"לא הצלחתי לקרוא את ה-PDF: {e}") from e
     text = _clean(text)
     if len(text) < MIN_CHARS_PER_PAGE * max(pages, 1):
-        raise ParseError("כמעט אין טקסט בקובץ. כנראה זה PDF סרוק (תמונה), וזה דורש OCR שלא נתמך כאן.")
+        # Almost no text layer: a scanned PDF. Read it with OCR instead.
+        if pages > MAX_OCR_PAGES:
+            raise ParseError(f"זה PDF סרוק עם {pages} עמודים. ל-OCR המקסימום הוא {MAX_OCR_PAGES} עמודים.")
+        return _ocr_file(data, "pdf", pages)
     notes = [f"PDF: {pages} עמודים"]
     text, fixed = fix_reversed_hebrew(text)
     if fixed:
@@ -130,11 +138,40 @@ def _parse_text(data: bytes) -> ParsedFile:
     return ParsedFile(_clean(text), "text", None, [note])
 
 
+def _ocr_file(data: bytes, kind: str, pages: int | None) -> ParsedFile:
+    if not ocr_service.ocr_available():
+        what = "PDF סרוק (תמונה בלי שכבת טקסט)" if kind == "pdf" else "תמונה"
+        raise ParseError(f"זה {what}, וצריך OCR כדי לקרוא אותו. OCR לא מוגדר בסביבה הזו "
+                         "(צריך Azure AI Document Intelligence).")
+    try:
+        res = ocr_service.run_ocr(data)
+    except ocr_service.OcrError as e:
+        raise ParseError(str(e)) from e
+    text, fixed = fix_reversed_hebrew(_clean(res.text))
+    notes = [f"OCR ({ocr_service.MODEL}): {res.pages} עמודים, {res.words} מילים, ביטחון ממוצע {res.avg_confidence:.0%}"]
+    if res.low_confidence_words:
+        notes.append(f"{res.low_confidence_words} מילים בביטחון נמוך, כדאי לבדוק מול המקור")
+    if pages and res.pages < pages:
+        notes.append(f"רק {res.pages} מתוך {pages} עמודים עובדו (בשכבה החינמית F0 רק 2 העמודים הראשונים)")
+    if fixed:
+        notes.append(f"תוקן כיוון של {fixed} שורות בעברית")
+    return ParsedFile(text, f"{kind}-ocr", res.pages or pages, notes, ocr=res)
+
+
+def _check_image(data: bytes) -> None:
+    if not (data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n"):
+        raise ParseError("זה לא קובץ JPG או PNG תקין.")
+
+
 def extract_text(filename: str, data: bytes) -> ParsedFile:
     ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
     if ext not in ALLOWED_EXTENSIONS:
-        raise ParseError(f"סוג קובץ לא נתמך ({ext or 'בלי סיומת'}). אפשר להעלות PDF, DOCX, TXT או MD.")
-    if ext == ".pdf":
+        hint = " קובץ Word ישן (DOC) צריך לשמור קודם כ-DOCX." if ext == ".doc" else ""
+        raise ParseError(f"סוג קובץ לא נתמך ({ext or 'בלי סיומת'}). אפשר להעלות PDF, DOCX, TXT, MD, JPG או PNG.{hint}")
+    if ext in IMAGE_EXTENSIONS:
+        _check_image(data)
+        parsed = _ocr_file(data, "image", None)
+    elif ext == ".pdf":
         parsed = _parse_pdf(data)
     elif ext == ".docx":
         parsed = _parse_docx(data)

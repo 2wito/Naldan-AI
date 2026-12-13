@@ -31,6 +31,10 @@ class Settings:
     price_chat_input: float = _float("PRICE_CHAT_INPUT_PER_M", 0.40)
     price_chat_output: float = _float("PRICE_CHAT_OUTPUT_PER_M", 1.60)
     price_embedding: float = _float("PRICE_EMBEDDING_PER_M", 0.02)
+    # OCR for scanned files (Azure AI Document Intelligence). Empty -> scanned files are rejected.
+    docintel_endpoint: str = os.getenv("DOCINTEL_ENDPOINT", "").strip()
+    docintel_key: str = os.getenv("DOCINTEL_KEY", "").strip()
+    price_ocr_per_1k_pages: float = _float("PRICE_OCR_PER_1K_PAGES", 1.50)  # S0 read; the F0 tier is free
     require_auth: bool = os.getenv("REQUIRE_AUTH", "false").lower() == "true"
 
     @property
@@ -63,6 +67,8 @@ def deployment_info() -> dict:
         "db_region": os.getenv("DEPLOY_DB_REGION") or None,  # set by deploy script
         "openai_region": os.getenv("DEPLOY_OPENAI_REGION") or None,  # set by deploy script
         "auth_required": settings.require_auth,
+        "ocr": "Azure AI Document Intelligence (prebuilt-read)" if settings.docintel_endpoint else None,
+        "ocr_region": os.getenv("DEPLOY_OCR_REGION") or None,  # set by the OCR setup script
     }
 
 DATA_DIR = ROOT / "data"

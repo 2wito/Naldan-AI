@@ -289,7 +289,9 @@ def test_sample_files_parse_and_extract():
     from app.main import SAMPLES, SAMPLES_DIR
 
     types = {}
-    for name in SAMPLES:
+    for name, meta in SAMPLES.items():
+        if meta.get("requires_ocr"):
+            continue  # needs Azure Document Intelligence: covered with a fake service in test_ocr.py
         data = (SAMPLES_DIR / name).read_bytes()
         parsed = extract_text(name, data)
         out = extract_fields(parsed.text, name, detect_language(parsed.text))
@@ -328,7 +330,8 @@ def test_samples_flow_and_rag_question():
         conn.execute("INSERT INTO collections (name) VALUES (%s) ON CONFLICT DO NOTHING", (folder,))
     try:
         assert [f["name"] for f in list_samples()["files"]] == list(SAMPLES)
-        ids = {name: ingest_sample(name, CollectionRequest(name=folder))["id"] for name in SAMPLES}
+        ids = {name: ingest_sample(name, CollectionRequest(name=folder))["id"]
+               for name, meta in SAMPLES.items() if not meta.get("requires_ocr")}
         # fields question about the English PDF, asked in Hebrew
         out = run_chat("כמה שכירות משלמים פה?", doc_id=ids["lease_austin_en.pdf"])
         assert out["found_in_sources"] and "1,950" in out["answer"]
