@@ -6,12 +6,13 @@ from typing import Literal
 import re
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import db
 from app.agent import run_chat
-from app.config import ROOT, deployment_info, settings
+from app.config import DOCS_DIR, ROOT, deployment_info, settings
 from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload
 from app.ocr import ocr_available
 from app.parsing import ALLOWED_EXTENSIONS, ParseError
@@ -191,6 +192,32 @@ def document(doc_id: str):
     return {**dict(zip(dkeys, doc)), "chunks": [dict(zip(ckeys, c)) for c in chunks]}
 
 
+@api.get("/documents/{doc_id}/text")
+def document_text(doc_id: str):
+    """The whole document, for reading. Uploads keep their extracted text; seed documents are files."""
+    with db.pool().connection() as conn:
+        row = conn.execute(
+            "SELECT id, title, source, filename, language, raw_text, collection FROM documents WHERE id = %s",
+            (doc_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "המסמך לא נמצא")
+        _, title, source, filename, language, text, collection = row
+        if text is None:
+            if source == "seed":
+                # The id comes from the DB row, and the path must stay inside data/docs.
+                path = (DOCS_DIR / f"{doc_id}.md").resolve()
+                if path.parent == DOCS_DIR.resolve() and path.exists():
+                    text = path.read_text(encoding="utf-8")
+            if text is None:  # fall back to the stored chunks
+                parts = conn.execute(
+                    "SELECT heading, content FROM chunks WHERE doc_id = %s ORDER BY section", (doc_id,)
+                ).fetchall()
+                text = "\n\n".join(c for _, c in parts)
+    return {"id": doc_id, "title": title, "source": source, "filename": filename, "language": language,
+            "collection": collection, "text": text, "chars": len(text)}
+
+
 @api.delete("/documents/{doc_id}")
 def delete_document(doc_id: str):
     with db.pool().connection() as conn:
@@ -239,6 +266,27 @@ def create_collection(req: CollectionRequest):
     if not row:
         raise HTTPException(409, "כבר יש תיקייה בשם הזה")
     return {"name": name}
+
+
+@api.patch("/collections/{name}")
+def rename_collection(name: str, req: CollectionRequest):
+    new = req.name.strip()
+    if name == SEED_COLLECTION:
+        raise HTTPException(400, "אי אפשר לשנות את השם של תיקיית מסמכי הדוגמה")
+    if new == SEED_COLLECTION:
+        raise HTTPException(400, "השם הזה שמור לתיקיית מסמכי הדוגמה. בחרו שם אחר.")
+    if not COLLECTION_RE.match(new):
+        raise HTTPException(400, "שם תיקייה: עד 40 תווים, אותיות, ספרות, רווח, מקף או קו תחתון")
+    if new == name:
+        return {"name": new, "documents": 0}
+    with db.pool().connection() as conn:  # one transaction: folder and its documents move together
+        if conn.execute("SELECT 1 FROM collections WHERE name = %s", (new,)).fetchone():
+            raise HTTPException(409, "כבר יש תיקייה בשם הזה")
+        row = conn.execute("UPDATE collections SET name = %s WHERE name = %s RETURNING name", (new, name)).fetchone()
+        if not row:
+            raise HTTPException(404, "התיקייה לא נמצאה")
+        moved = conn.execute("UPDATE documents SET collection = %s WHERE collection = %s", (new, name)).rowcount
+    return {"name": new, "documents": moved}
 
 
 @api.delete("/collections/{name}")
@@ -317,5 +365,19 @@ app.include_router(public)
 app.include_router(api)
 
 STATIC_DIR = ROOT / "static"
+
+
+@app.get("/", include_in_schema=False)
+def index(request: Request):
+    """index.html with this site's absolute address filled in: link previews (WhatsApp,
+    Slack, iMessage) only accept an absolute og:image URL."""
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    if not re.fullmatch(r"[A-Za-z0-9.\-]+(:\d+)?", host or ""):  # never echo a strange Host header
+        host = request.url.netloc
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(html.replace("__SITE_URL__", f"{proto}://{host}"))
+
+
 if STATIC_DIR.exists():
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

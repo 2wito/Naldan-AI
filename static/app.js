@@ -36,6 +36,15 @@ async function api(path, body) {
   }
   return res.json();
 }
+async function apiJson(method, path, body) {
+  const res = await fetch(`/api${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep */ }
+    throw new Error(detail);
+  }
+  return res.json();
+}
 async function apiSend(method, path, form) {
   const res = await fetch(`/api${path}`, { method, body: form });
   if (!res.ok) {
@@ -55,6 +64,21 @@ function showTab(name) {
   if (name === "docs" && !loaded.docs) { loaded.docs = true; loadFolders(); }
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$$("[data-goto]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.goto)));
+
+// ---------------------------------------------------------------- welcome (first visit only)
+const welcome = $("#welcome");
+function closeWelcome(tab) {
+  localStorage.setItem("welcomed", "1");
+  welcome.close();
+  if (tab) showTab(tab);
+}
+$("#welcome-start").addEventListener("click", () => closeWelcome("chat"));
+$("#welcome-guide").addEventListener("click", () => closeWelcome("guide"));
+welcome.addEventListener("cancel", () => localStorage.setItem("welcomed", "1"));  // Esc
+welcome.addEventListener("click", (e) => { if (e.target === welcome) closeWelcome(); });  // backdrop
+$("#show-welcome").addEventListener("click", () => welcome.showModal());
+if (!localStorage.getItem("welcomed")) welcome.showModal();
 
 // ---------------------------------------------------------------- appearance (light / dark / auto)
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
@@ -593,6 +617,8 @@ async function openFolder(name) {
   const f = folders.find((x) => x.name === name);
   const writable = f && !f.builtin;
   $("#upload-box").hidden = !writable;
+  $("#folder-tools").hidden = !writable;
+  $("#rename-folder").hidden = true;
   if (writable) {
     $("#upload-target").textContent = folderName(name);
     $("#upload-max").textContent = limits.max_upload_mb;
@@ -632,6 +658,34 @@ $("#new-folder").addEventListener("submit", async (e) => {
     await api("/collections", { name });
     $("#new-folder-name").value = "";
     await loadFolders(name);
+  } catch (err) {
+    $("#folder-error").textContent = err.message;
+    $("#folder-error").hidden = false;
+  }
+});
+
+$("#delete-folder-btn").addEventListener("click", () => deleteFolder(currentFolder));
+$("#rename-folder-btn").addEventListener("click", () => {
+  $("#folder-tools").hidden = true;
+  $("#rename-folder").hidden = false;
+  $("#rename-folder-name").value = currentFolder;
+  $("#rename-folder-name").select();
+});
+$("#rename-cancel").addEventListener("click", () => {
+  $("#rename-folder").hidden = true;
+  $("#folder-tools").hidden = false;
+  $("#folder-error").hidden = true;
+});
+$("#rename-folder").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("#rename-folder-name").value.trim();
+  if (!name) return;
+  $("#folder-error").hidden = true;
+  try {
+    const res = await apiJson("PATCH", `/collections/${encodeURIComponent(currentFolder)}`, { name });
+    Object.keys(docCache).forEach((k) => delete docCache[k]);  // cached documents carry the old folder name
+    toast(`שם התיקייה שונה ל"${res.name}"`);
+    await loadFolders(res.name);
   } catch (err) {
     $("#folder-error").textContent = err.message;
     $("#folder-error").hidden = false;
@@ -768,6 +822,7 @@ async function showDoc(id) {
       ${(doc.tags || []).length ? `<p class="tags">${doc.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</p>` : ""}
       <div class="doc-actions">
         <button type="button" class="primary" id="ask-doc">שאלו על המסמך הזה</button>
+        <button type="button" class="secondary-pill" id="read-doc"><svg aria-hidden="true"><use href="#i-doc"/></svg>קריאת המסמך</button>
         ${upload ? '<button type="button" class="link danger" id="delete-doc">מחיקת המסמך</button>' : ""}
       </div>
     </header>
@@ -787,6 +842,7 @@ async function showDoc(id) {
       <details><summary>טקסט החיפוש (טוקנים + וריאנטים)</summary>${esc(c.search_text)}</details>
     </article>`).join("")}`;
   $("#ask-doc").addEventListener("click", () => askAbout(doc.collection, doc.id));
+  $("#read-doc").addEventListener("click", () => openReader(doc));
   $("#delete-doc")?.addEventListener("click", async () => {
     if (!confirm(`למחוק את "${doc.title}"? אי אפשר לבטל את זה.`)) return;
     try {
@@ -796,6 +852,52 @@ async function showDoc(id) {
     } catch (err) { toast(err.message, "error"); }
   });
 }
+
+// ---------------------------------------------------------------- reader
+// Seed documents are Markdown: render their headings; everything else is shown as plain text.
+function readerHtml(text) {
+  return text.split(/\n{2,}/).map((block) => {
+    const lines = block.split("\n");
+    return lines.map((line) => {
+      const h = line.match(/^(#{1,3})\s+(.*)$/);
+      if (h) return `<h${h[1].length + 1} dir="auto">${esc(h[2])}</h${h[1].length + 1}>`;
+      if (/^\s*<!--.*-->\s*$/.test(line)) return "";  // Markdown metadata comments
+      const quote = line.match(/^>\s?(.*)$/);
+      if (quote) return `<p class="reader-note" dir="auto">${esc(quote[1])}</p>`;
+      return line.trim() ? `<p dir="auto">${esc(line.replace(/\*\*(.+?)\*\*/g, "$1"))}</p>` : "";
+    }).join("");
+  }).join("");
+}
+let readerDoc = null;
+async function openReader(doc) {
+  const dlg = $("#reader");
+  $("#reader-title").textContent = doc.title;
+  $("#reader-meta").textContent = "טוען…";
+  $("#reader-body").innerHTML = "";
+  dlg.showModal();
+  try {
+    readerDoc = await api(`/documents/${encodeURIComponent(doc.id)}/text`);
+    const parts = [DOC_TYPES[doc.doc_type] || doc.doc_type, folderName(readerDoc.collection)];
+    if (readerDoc.filename) parts.push(readerDoc.filename);
+    parts.push(`${fmt.int(readerDoc.chars)} תווים`);
+    $("#reader-meta").textContent = parts.join(" · ");
+    $("#reader-body").innerHTML = readerHtml(readerDoc.text);
+    $("#reader-body").scrollTop = 0;
+  } catch (err) {
+    $("#reader-meta").textContent = "";
+    $("#reader-body").innerHTML = `<p class="miss">שגיאה: ${esc(err.message)}</p>`;
+  }
+}
+$("#reader-download").addEventListener("click", () => {
+  if (!readerDoc) return;
+  const blob = new Blob([readerDoc.text], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(readerDoc.filename || readerDoc.id).replace(/\.[^.]+$/, "")}.txt`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$("#reader").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 // ---------------------------------------------------------------- chat scope
 async function fillScopeFolders() {

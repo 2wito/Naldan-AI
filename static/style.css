@@ -35,6 +35,7 @@
   --c-tokens: #34C759;
   --c-evals: #FF9500;
   --c-ai: #AF52DE;
+  --c-guide: #30B0C7;
   --spectrum: linear-gradient(135deg, #FF6B3D 0%, #FF3D8B 30%, #B45CFF 62%, #3D8BFF 100%);
 
   --sheet: #1C1C1E;
@@ -102,6 +103,7 @@
   --c-tokens: #30D158;
   --c-evals: #FF9F0A;
   --c-ai: #BF5AF2;
+  --c-guide: #40C8E0;
 
   --glow: 16%;
   --shadow: none;
@@ -158,6 +160,8 @@ code { background: var(--fill-2); padding: 1px 5px; border-radius: 5px; }
   content: ""; position: absolute; left: 50%; bottom: 8px; width: 4.5px; height: 7px;
   background: #fff; border-radius: 1px; transform: translateX(-50%);
 }
+.brand-logo { flex: none; display: block; border-radius: 9px; }
+.mobile-bar .brand-logo { border-radius: 8px; }
 .brand-name { font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.01em; direction: ltr; text-align: right; }
 .brand-sub { font-size: 12.5px; color: var(--muted); }
 
@@ -172,6 +176,9 @@ code { background: var(--fill-2); padding: 1px 5px; border-radius: 5px; }
 .t-search { --tile: var(--c-search); }
 .t-tokens { --tile: var(--c-tokens); }
 .t-evals { --tile: var(--c-evals); }
+.t-guide { --tile: var(--c-guide); }
+.t-read { --tile: #5AC8FA; }
+.t-hood { background: linear-gradient(160deg, #3A3A3C, #1C1C1E); }
 
 .side-nav { display: flex; flex-direction: column; gap: 2px; }
 .side-nav button {
@@ -227,14 +234,14 @@ main { max-width: 1320px; margin: 0 auto; padding: 36px 40px 72px; }
   background: var(--fill); font-size: 18px;
 }
 .tabbar {
-  position: fixed; inset-inline: 0; bottom: 0; z-index: 40; grid-template-columns: repeat(6, 1fr);
+  position: fixed; inset-inline: 0; bottom: 0; z-index: 40; grid-template-columns: repeat(7, 1fr);
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--chrome); border-top: 1px solid var(--chrome-line);
   -webkit-backdrop-filter: saturate(150%) blur(30px); backdrop-filter: saturate(150%) blur(30px);
 }
 .tabbar button {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 54px;
-  border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 10.5px; font-weight: 500;
+  border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 10px; font-weight: 500; white-space: nowrap;
 }
 .tabbar .tile { background: none; color: inherit; width: auto; height: auto; font-size: 24px; }
 .tabbar .tile svg { stroke-width: 1.9; }
@@ -704,6 +711,77 @@ table.grid td.best { font-weight: 700; color: var(--primary); }
 .tabs-guide dd { margin: 0; color: var(--ink-2); }
 .tabs-guide dt:last-of-type, .tabs-guide dd:last-of-type { border-bottom: 0; }
 
+/* ---------------------------------------------------------------- Guide */
+.guide { max-width: 1100px; }
+.guide-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.guide-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 22px 22px 20px; border-radius: var(--r-lg);
+  background-color: var(--surface); border: 1px solid var(--sep); box-shadow: var(--shadow);
+  background-image: radial-gradient(110% 90% at 100% 0%, color-mix(in srgb, var(--tint) var(--glow), transparent), transparent 62%);
+}
+.guide-card .tile { width: 40px; height: 40px; border-radius: 10px; font-size: 22px; }
+.guide-card h3 { font-size: 20px; font-weight: 700; margin-top: 4px; }
+.guide-card p { color: var(--ink-2); font-size: 15px; line-height: 1.55; }
+.guide-card .guide-tip { color: var(--muted); font-size: 13.5px; }
+.guide-card button.secondary { width: auto; align-self: flex-start; margin-top: auto; padding: 8px 18px; }
+.guide-more { margin-top: 34px; }
+.guide-more h3 { font-size: 22px; font-weight: 700; margin-bottom: 12px; }
+.guide-links {
+  list-style: none; margin: 0; padding: 6px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px;
+  background: var(--surface); border: 1px solid var(--sep); border-radius: var(--r-lg); box-shadow: var(--shadow);
+}
+.guide-links button {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px; border: 0; border-radius: 16px;
+  background: none; cursor: pointer; text-align: start; transition: background 0.15s var(--ease);
+}
+.guide-links button:hover { background: var(--fill-2); }
+.guide-links b { display: block; font-size: 15px; }
+.guide-links span span { display: block; font-size: 13px; color: var(--muted); }
+.guide-notes { margin: 0 0 12px; padding: 0 20px 0 0; color: var(--ink-2); display: grid; gap: 6px; max-width: 72ch; }
+
+/* ---------------------------------------------------------------- Welcome */
+dialog.welcome-dialog { max-width: min(500px, 92vw); padding: 32px 30px 26px; text-align: center; }
+.welcome-logo { display: block; margin: 0 auto 14px; border-radius: 15px; box-shadow: 0 8px 24px rgb(0 96 201 / 0.3); }
+.welcome-dialog h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.welcome-lead { color: var(--muted); font-size: 15.5px; margin: 8px auto 20px !important; max-width: 38ch; white-space: normal !important; }
+.welcome-steps { list-style: none; margin: 0; padding: 4px; text-align: start; background: var(--fill-2); border-radius: 18px; }
+.welcome-steps li { display: flex; gap: 12px; align-items: center; padding: 10px 12px; }
+.welcome-steps li + li { border-top: 1px solid var(--sep); }
+.welcome-steps b { display: block; font-size: 15px; }
+.welcome-steps li > span:last-child { font-size: 13.5px; color: var(--muted); line-height: 1.4; }
+.welcome-note { font-size: 12.5px; color: var(--muted); margin: 14px 0 18px !important; white-space: normal !important; }
+.welcome-actions { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.welcome-actions .primary { width: 100%; padding: 12px 20px; font-size: 16px; }
+
+/* ---------------------------------------------------------------- Reader */
+dialog.reader { width: min(820px, 94vw); max-width: none; height: min(86dvh, 900px); padding: 0; display: none; flex-direction: column; overflow: hidden; }
+dialog.reader[open] { display: flex; }
+.reader-head { display: flex; align-items: center; gap: 14px; padding: 18px 22px 14px; border-bottom: 1px solid var(--sep); }
+.reader-head > div { flex: 1; min-width: 0; }
+.reader-head h3 { margin: 0; font-size: 20px; }
+.reader-meta { font-size: 12.5px; color: var(--muted); white-space: normal !important; overflow-wrap: anywhere; }
+.reader-head .close { float: none; }
+.reader-head form { margin: 0; }
+.reader-body { flex: 1; overflow-y: auto; padding: 22px 30px 40px; font-size: 16px; line-height: 1.75; }
+.reader-body p { white-space: pre-wrap; margin: 0 0 6px; max-width: 72ch; }
+.reader-body .reader-note { background: var(--fill-2); border-radius: 12px; padding: 8px 14px; color: var(--muted); font-size: 14px; margin-bottom: 12px; }
+.reader-body h2 { font-size: 24px; margin: 4px 0 14px; }
+.reader-body h3 { font-size: 18px; margin: 22px 0 8px; }
+.reader-body h4 { font-size: 16px; margin: 18px 0 6px; }
+
+.secondary-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border: 0; border-radius: 980px; cursor: pointer;
+  background: var(--fill); color: var(--ink); font-weight: 600; transition: background 0.15s var(--ease);
+}
+.secondary-pill:hover { background: var(--fill-2); }
+.secondary-pill svg { font-size: 16px; }
+.doc-actions { flex-wrap: wrap; }
+
+.folder-tools { display: flex; gap: 18px; padding: 0 10px 12px; font-size: 14px; }
+.folder-tools button.link { font-size: 14px; }
+.rename-folder { margin-bottom: 8px; }
+.rename-folder button.plain { background: none; color: var(--muted); padding: 8px 6px; }
+
 /* ---------------------------------------------------------------- Dialog and toasts */
 dialog {
   border: 1px solid var(--sep); border-radius: 22px; max-width: min(680px, 92vw); padding: 24px 26px;
@@ -768,6 +846,9 @@ dialog .meta { display: flex; flex-wrap: wrap; gap: 6px; }
   .field select { min-width: 0; max-width: 100%; }
   .settings-row > .field { flex: 1 1 140px; }
   .tabs-guide { grid-template-columns: 1fr; }
+  .guide-steps, .guide-links { grid-template-columns: 1fr; }
+  .reader-body { padding: 18px 18px 32px; }
+  .reader-head { padding: 14px 16px 12px; }
   .tabs-guide dt { border-bottom: 0; padding-bottom: 2px; }
   .tabs-guide dd { padding-top: 0; }
 }

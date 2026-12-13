@@ -354,3 +354,71 @@ def test_fields_tool_ignores_invented_doc_id(uploaded):
     _, detail = tool_get_document_fields({"collection": TEST_COLLECTION, "doc_id": "Austin_Apartment_Lease"}, ctx)
     assert detail["ignored_doc_id"] == "Austin_Apartment_Lease"
     assert {d["doc_id"] for d in detail["documents"]} == {d["id"] for d in uploaded}
+
+
+@requires_db
+def test_document_text_for_upload_and_seed(uploaded):
+    from app.main import document_text
+
+    out = document_text(uploaded[0]["id"])
+    assert "monthly rent of $2,850.00" in out["text"] and out["source"] == "upload"
+    seed = document_text("lease_ahuza_120")
+    assert seed["source"] == "seed" and len(seed["text"]) > 200
+
+
+def test_document_text_unknown_is_404():
+    from fastapi import HTTPException
+
+    from app.main import document_text
+
+    try:
+        document_text("../../.env")
+    except HTTPException as e:
+        assert e.status_code == 404
+        return
+    except Exception:  # no DB in this environment
+        pytest.skip("no database")
+    raise AssertionError("expected 404")
+
+
+@requires_db
+def test_rename_folder_moves_documents():
+    from fastapi import HTTPException
+
+    from app import db
+    from app.ingest import ingest_upload
+    from app.main import CollectionRequest, rename_collection
+
+    old, new = "pytest_rename_a", "pytest_rename_b"
+    with db.pool().connection() as conn:
+        for n in (old, new):
+            conn.execute("DELETE FROM documents WHERE collection = %s", (n,))
+            conn.execute("DELETE FROM collections WHERE name = %s", (n,))
+        conn.execute("INSERT INTO collections (name) VALUES (%s)", (old,))
+    try:
+        doc = ingest_upload("rename.txt", HE_LEASE.encode("utf-8"), old)
+        assert rename_collection(old, CollectionRequest(name=new)) == {"name": new, "documents": 1}
+        with db.pool().connection() as conn:
+            assert conn.execute("SELECT collection FROM documents WHERE id = %s", (doc["id"],)).fetchone()[0] == new
+            assert not conn.execute("SELECT 1 FROM collections WHERE name = %s", (old,)).fetchone()
+        for bad_from, bad_to, code in (("demo", "x", 400), (new, "demo", 400), (new, "a/b", 400), ("missing_x", "y", 404)):
+            with pytest.raises(HTTPException) as e:
+                rename_collection(bad_from, CollectionRequest(name=bad_to))
+            assert e.value.status_code == code
+    finally:
+        with db.pool().connection() as conn:
+            for n in (old, new):
+                conn.execute("DELETE FROM documents WHERE collection = %s", (n,))
+                conn.execute("DELETE FROM collections WHERE name = %s", (n,))
+
+
+def test_index_fills_site_url_for_link_previews():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    r = TestClient(app).get("/", headers={"host": "example.test", "x-forwarded-proto": "https"})
+    assert r.status_code == 200
+    assert 'content="https://example.test/og.png"' in r.text and "__SITE_URL__" not in r.text
+    r = TestClient(app).get("/", headers={"host": "evil.test\"><script>"})
+    assert "<script>\"" not in r.text and "evil.test\"" not in r.text

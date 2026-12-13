@@ -3,8 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nadlan Copilot</title>
-  <meta name="theme-color" content="#F5F5F7">
+  <title>Nadlan Copilot · עוזר AI למסמכי נדל"ן</title>
+  <meta name="description" content="מעלים חוזים ומסמכי נדל&quot;ן, בעברית או באנגלית, ושואלים עליהם. כל תשובה מגיעה עם ציטוט מהמסמך. אב טיפוס עם נתונים לדוגמה.">
+  <meta name="theme-color" content="#F2F2F7">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Nadlan Copilot">
+  <meta property="og:locale" content="he_IL">
+  <meta property="og:url" content="__SITE_URL__/">
+  <meta property="og:title" content="Nadlan Copilot · עוזר AI למסמכי נדל&quot;ן">
+  <meta property="og:description" content="מעלים חוזים, בעברית או באנגלית, ושואלים עליהם. כל תשובה עם ציטוט מהמסמך.">
+  <meta property="og:image" content="__SITE_URL__/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Nadlan Copilot: צ'אט שעונה על שאלות על חוזי שכירות עם ציטוט מהמקור">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="color-scheme" content="light dark">
   <link rel="stylesheet" href="style.css">
   <script>
@@ -28,17 +43,20 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
     <symbol id="i-auto" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10.3 5.2 7.9 4.6 4 4.7v13c3.9-.1 6.3.5 8 1.8 1.7-1.3 4.1-1.9 8-1.8v-13c-3.9-.1-6.3.5-8 1.8zM12 6.5v13"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3.5H7.2C6 3.5 5 4.5 5 5.7v12.6c0 1.2 1 2.2 2.2 2.2h9.6c1.2 0 2.2-1 2.2-2.2V8.5zM14 3.5v5h5M8.5 13h7M8.5 16.5h5"/></symbol>
   </svg>
   <div class="shell">
   <aside class="sidebar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
+      <img class="brand-logo" src="/favicon.svg" alt="" width="34" height="34">
       <div>
         <p class="brand-name">Nadlan Copilot</p>
         <p class="brand-sub">עוזר מסמכים לנדל"ן</p>
       </div>
     </div>
     <nav class="tabs side-nav" role="tablist" aria-label="מסכים">
+      <button role="tab" aria-selected="false" data-tab="guide"><span class="tile t-guide"><svg aria-hidden="true"><use href="#i-book"/></svg></span><span class="tab-label">מדריך</span></button>
       <button role="tab" aria-selected="true" data-tab="chat"><span class="tile t-chat"><svg aria-hidden="true"><use href="#i-chat"/></svg></span><span class="tab-label">צ'אט</span></button>
       <button role="tab" aria-selected="false" data-tab="docs"><span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span><span class="tab-label">מסמכים</span></button>
       <button role="tab" aria-selected="false" data-tab="how"><span class="tile t-how"><svg aria-hidden="true"><use href="#i-info"/></svg></span><span class="tab-label">איך זה עובד</span></button>
@@ -63,7 +81,7 @@
 
   <div class="main-col">
   <header class="mobile-bar">
-    <span class="brand-mark" aria-hidden="true"></span>
+    <img class="brand-logo" src="/favicon.svg" alt="" width="28" height="28">
     <p class="brand-name">Nadlan Copilot</p>
     <span id="provider-dot" class="provider-dot" title=""></span>
     <button type="button" id="theme-toggle" class="icon-btn" aria-label="החלפת מראה"><svg aria-hidden="true"><use href="#i-auto"/></svg></button>
@@ -71,6 +89,65 @@
 
   <main>
     <!-- 1. Chat + Under the Hood -->
+    <section id="tab-guide" class="tab-panel guide" role="tabpanel" hidden>
+      <div class="page-head">
+        <h2>מדריך</h2>
+        <p>איך משתמשים באתר, בכמה דקות. אפשר לחזור לכאן בכל רגע מהתפריט.</p>
+      </div>
+
+      <div class="guide-steps">
+        <article class="guide-card" style="--tint: var(--c-ai)">
+          <span class="tile t-chat"><svg aria-hidden="true"><use href="#i-chat"/></svg></span>
+          <h3>1. שואלים שאלה</h3>
+          <p>כותבים שאלה בעברית או באנגלית, או לוחצים על שאלה מוכנה. כל תשובה מגיעה עם ציטוט, ולחיצה עליו פותחת את הקטע המקורי.</p>
+          <p class="guide-tip">בשדה "שואלים על" אפשר לשאול רק על תיקייה אחת או על מסמך אחד.</p>
+          <button type="button" class="secondary" data-goto="chat">לצ'אט</button>
+        </article>
+        <article class="guide-card" style="--tint: var(--c-docs)">
+          <span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span>
+          <h3>2. מעלים מסמכים</h3>
+          <p>יוצרים תיקייה וגוררים אליה PDF, Word, טקסט או צילום של חוזה. ה-AI קורא את הקובץ, מחלץ שדות כמו שכר דירה ופיקדון, ושומר אותו לחיפוש.</p>
+          <p class="guide-tip">אין לכם קבצים? "טעינת קבצים לדוגמה" מעלה 5 מסמכים בדויים.</p>
+          <button type="button" class="secondary" data-goto="docs">למסמכים</button>
+        </article>
+        <article class="guide-card" style="--tint: var(--c-docs)">
+          <span class="tile t-read"><svg aria-hidden="true"><use href="#i-doc"/></svg></span>
+          <h3>3. קוראים ומארגנים</h3>
+          <p>לחיצה על מסמך מציגה את השדות שחולצו, הסיכום והקטעים. "קריאת המסמך" פותח את הטקסט המלא.</p>
+          <p class="guide-tip">לתיקייה שיצרתם אפשר לשנות שם או למחוק אותה, מתחת לרשימת התיקיות.</p>
+          <button type="button" class="secondary" data-goto="docs">לקריאת מסמכים</button>
+        </article>
+        <article class="guide-card" style="--tint: var(--c-how)">
+          <span class="tile t-hood"><svg aria-hidden="true"><use href="#i-sparkles"/></svg></span>
+          <h3>4. רואים מה קרה</h3>
+          <p>ליד כל תשובה מופיע לוח Under the Hood: טוקנים ועלות, זמן כל שלב, אילו קטעים נשלפו ולמה, ומה הסוכן עשה.</p>
+          <p class="guide-tip">נסו את השאלה האדומה פעם עם הגנות ופעם בלי, והשוו.</p>
+          <button type="button" class="secondary" data-goto="chat">לנסות עכשיו</button>
+        </article>
+      </div>
+
+      <section class="guide-more">
+        <h3>לסקרנים</h3>
+        <ul class="guide-links">
+          <li><button type="button" data-goto="how"><span class="tile t-how"><svg aria-hidden="true"><use href="#i-info"/></svg></span><span><b>איך זה עובד</b><span>הארכיטקטורה, שירותי Azure, ה-DB והשאילתות.</span></span></button></li>
+          <li><button type="button" data-goto="search"><span class="tile t-search"><svg aria-hidden="true"><use href="#i-search"/></svg></span><span><b>השוואת חיפוש</b><span>אותה שאילתה בחמש שיטות חיפוש, זו לצד זו.</span></span></button></li>
+          <li><button type="button" data-goto="tokens"><span class="tile t-tokens"><svg aria-hidden="true"><use href="#i-hash"/></svg></span><span><b>טוקנים</b><span>למה עברית עולה יותר טוקנים מאנגלית.</span></span></button></li>
+          <li><button type="button" data-goto="evals"><span class="tile t-evals"><svg aria-hidden="true"><use href="#i-chart"/></svg></span><span><b>Evals</b><span>מדידת איכות החיפוש על סט שאלות עם תשובות נכונות.</span></span></button></li>
+        </ul>
+      </section>
+
+      <section class="guide-more">
+        <h3>טוב לדעת</h3>
+        <ul class="guide-notes">
+          <li>כל הנתונים באתר בדויים, לדוגמה בלבד.</li>
+          <li>התשובות מבוססות רק על המסמכים. כשהמידע לא קיים, האתר אומר שלא מצא, ולא ממציא.</li>
+          <li>עד 5MB לקובץ ועד 30 קבצים באתר. סריקות ותמונות עוברות OCR.</li>
+          <li>האתר פתוח לכל מי שיש לו את הקישור. אל תעלו מסמכים אמיתיים עם פרטים אישיים.</li>
+        </ul>
+        <button type="button" class="link" id="show-welcome">הצגת מסך הפתיחה שוב</button>
+      </section>
+    </section>
+
     <section id="tab-chat" class="tab-panel" role="tabpanel">
       <div class="page-head">
         <h2>צ'אט</h2>
@@ -456,6 +533,16 @@ WHERE city = :city
           <section class="folders" aria-labelledby="folders-h">
             <h3 id="folders-h">תיקיות</h3>
             <ul id="folder-list" class="folder-list"></ul>
+            <div id="folder-tools" class="folder-tools" hidden>
+              <button type="button" class="link" id="rename-folder-btn">שינוי שם</button>
+              <button type="button" class="link danger" id="delete-folder-btn">מחיקת התיקייה</button>
+            </div>
+            <form id="rename-folder" class="new-folder rename-folder" hidden>
+              <label class="visually-hidden" for="rename-folder-name">שם חדש לתיקייה</label>
+              <input id="rename-folder-name" type="text" maxlength="40" required>
+              <button type="submit">שמירה</button>
+              <button type="button" class="plain" id="rename-cancel">ביטול</button>
+            </form>
             <form id="new-folder" class="new-folder">
               <label class="visually-hidden" for="new-folder-name">שם תיקייה חדשה</label>
               <input id="new-folder-name" type="text" maxlength="40" placeholder="תיקייה חדשה, למשל LA" required>
@@ -488,12 +575,41 @@ WHERE city = :city
   </div>
   </div>
 
+  <dialog id="welcome" class="welcome-dialog" aria-labelledby="welcome-h">
+    <img src="/favicon.svg" alt="" width="64" height="64" class="welcome-logo">
+    <h2 id="welcome-h">ברוכים הבאים ל-Nadlan Copilot</h2>
+    <p class="welcome-lead">עוזר AI שעונה על שאלות על חוזים ומסמכי נדל"ן, ותמיד מראה מאיפה התשובה הגיעה.</p>
+    <ol class="welcome-steps">
+      <li><span class="tile t-chat"><svg aria-hidden="true"><use href="#i-chat"/></svg></span><span><b>שואלים בצ'אט</b>כותבים שאלה, או בוחרים שאלה מוכנה.</span></li>
+      <li><span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span><span><b>מעלים מסמכים</b>חוזה משלכם, צילום, או קבצים לדוגמה בלחיצה.</span></li>
+      <li><span class="tile t-hood"><svg aria-hidden="true"><use href="#i-sparkles"/></svg></span><span><b>רואים מה קרה</b>לוח Under the Hood מראה איך נבנתה כל תשובה.</span></li>
+    </ol>
+    <p class="welcome-note">כל הנתונים בדויים, לדוגמה בלבד.</p>
+    <div class="welcome-actions">
+      <button type="button" class="primary" id="welcome-start">בואו נתחיל</button>
+      <button type="button" class="link" id="welcome-guide">למדריך המלא</button>
+    </div>
+  </dialog>
+
+  <dialog id="reader" class="reader" aria-labelledby="reader-title">
+    <header class="reader-head">
+      <div>
+        <h3 id="reader-title"></h3>
+        <p id="reader-meta" class="reader-meta"></p>
+      </div>
+      <button type="button" class="link" id="reader-download">הורדה כטקסט</button>
+      <form method="dialog"><button class="close" aria-label="סגירה">×</button></form>
+    </header>
+    <div id="reader-body" class="reader-body"></div>
+  </dialog>
+
   <dialog id="chunk-dialog">
     <form method="dialog"><button class="close" aria-label="סגירה">×</button></form>
     <div id="chunk-dialog-body"></div>
   </dialog>
 
   <nav class="tabs tabbar" role="tablist" aria-label="מסכים">
+      <button role="tab" aria-selected="false" data-tab="guide"><span class="tile t-guide"><svg aria-hidden="true"><use href="#i-book"/></svg></span><span class="tab-label">מדריך</span></button>
       <button role="tab" aria-selected="true" data-tab="chat"><span class="tile t-chat"><svg aria-hidden="true"><use href="#i-chat"/></svg></span><span class="tab-label">צ'אט</span></button>
       <button role="tab" aria-selected="false" data-tab="docs"><span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span><span class="tab-label">מסמכים</span></button>
       <button role="tab" aria-selected="false" data-tab="how"><span class="tile t-how"><svg aria-hidden="true"><use href="#i-info"/></svg></span><span class="tab-label">איך עובד</span></button>

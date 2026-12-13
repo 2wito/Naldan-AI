@@ -178,6 +178,26 @@ r = post(f"/samples/{s['files'][0]['name']}", json={"name": FOLDER})
 check("samples: ingest one into a folder", status(r, 200), r.text[:150])
 check("samples: into demo refused", status(post(f"/samples/{s['files'][0]['name']}", json={"name": "demo"}), 400))
 
+# ------------------------------------------------------------------ reading, renaming, link previews
+uid = r.json().get("id") if r.status_code == 200 else None
+r = c.get(f"{API}/documents/{uid}/text")
+check("reader: uploaded document text", status(r, 200) and len(r.json().get("text", "")) > 100, r.text[:120])
+r = c.get(f"{API}/documents/lease_ahuza_120/text")
+check("reader: seed document text", status(r, 200) and "7,800" in r.json().get("text", ""), r.text[:120])
+check("reader: unknown document 404", status(c.get(f"{API}/documents/nope_x/text"), 404))
+RENAMED = FOLDER + "-renamed"
+c.delete(f"{API}/collections/{RENAMED}")
+r = c.patch(f"{API}/collections/{FOLDER}", json={"name": RENAMED})
+check("rename: folder and its documents move", status(r, 200) and r.json().get("documents", 0) >= 2, r.text[:150])
+check("rename: demo refused", status(c.patch(f"{API}/collections/demo", json={"name": "x"}), 400))
+check("rename: to demo refused", status(c.patch(f"{API}/collections/{RENAMED}", json={"name": "demo"}), 400))
+check("rename: bad name refused", status(c.patch(f"{API}/collections/{RENAMED}", json={"name": "a/b"}), 400))
+check("rename: back", status(c.patch(f"{API}/collections/{RENAMED}", json={"name": FOLDER}), 200))
+page = c.get(BASE + "/").text
+check("preview: absolute og:image", 'property="og:image" content="http' in page and "__SITE_URL__" not in page)
+for asset in ("og.png", "favicon.svg", "apple-touch-icon.png"):
+    check(f"preview: {asset} served", status(c.get(f"{BASE}/{asset}"), 200))
+
 # ------------------------------------------------------------------ cleanup
 r = c.delete(f"{API}/collections/{FOLDER}")
 check("folder: delete with its documents", status(r, 200) and r.json().get("documents", 0) >= 2, r.text[:150])
