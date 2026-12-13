@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app.agent import run_chat
-from app.config import ROOT, settings
+from app.config import ROOT, deployment_info, settings
 from app.ingest import ensure_ingested
 from app.retrieval import MODES, search
 from app.tokens import ENCODING_NAME, count_tokens, token_breakdown
@@ -81,6 +81,7 @@ def config():
             "note": "הערכה בלבד – לאמת מול מחירון Azure",
         },
         "modes": MODES,
+        "deployment": deployment_info(),
     }
 
 

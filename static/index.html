@@ -23,6 +23,7 @@
 
   <nav class="tabs" role="tablist" aria-label="מסכים">
     <button role="tab" aria-selected="true" data-tab="chat">צ'אט</button>
+    <button role="tab" aria-selected="false" data-tab="how">איך זה עובד</button>
     <button role="tab" aria-selected="false" data-tab="search">השוואת חיפוש</button>
     <button role="tab" aria-selected="false" data-tab="tokens">טוקנים</button>
     <button role="tab" aria-selected="false" data-tab="evals">Evals</button>
@@ -87,6 +88,208 @@
           <p class="hood-empty">אחרי השאלה הראשונה יופיעו כאן הטוקנים, העלות, זמני הריצה, צעדי הסוכן, הקטעים שנשלפו ופרומפט מלא.</p>
         </div>
       </aside>
+    </section>
+
+    <!-- How it works -->
+    <section id="tab-how" class="tab-panel how" role="tabpanel" hidden>
+      <header class="how-intro">
+        <h2>איך זה עובד</h2>
+        <p>Nadlan Copilot הוא אב טיפוס (POC) של עוזר AI לחברת נדל"ן. הוא עונה על שאלות על חוזים, נהלים, פרויקטים ועסקאות, ותמיד מצטט את המסמך והסעיף שעליהם הוא נשען.</p>
+        <p>המטרה של האתר היא להראות, ולא רק לספר, איך בונים מערכת RAG שאפשר לסמוך עליה. לכן כל מה שקורה מאחורי תשובה גלוי בלוח Under the Hood שליד הצ'אט: אילו קטעים נשלפו ולמה, כמה טוקנים זה עלה, כמה זמן לקח כל שלב, ואילו הגנות הופעלו.</p>
+        <dl class="live-strip" aria-label="מה רץ עכשיו">
+          <div><dt>רץ על</dt><dd data-how="hosting">…</dd></div>
+          <div><dt>מודל שפה</dt><dd data-how="chat_model">…</dd></div>
+          <div><dt>Embeddings</dt><dd data-how="embedding_model">…</dd></div>
+          <div><dt>בסיס נתונים</dt><dd data-how="database">…</dd></div>
+          <div><dt>במאגר</dt><dd data-how="corpus">…</dd></div>
+        </dl>
+      </header>
+
+      <section class="how-sec">
+        <h3>מה קורה כששואלים שאלה</h3>
+        <ol class="flow">
+          <li><b>בדיקת הקלט.</b> כשההגנות פעילות, השרת מחפש בשאלה ניסיון prompt injection וממסך ת"ז, טלפונים ומיילים. שאלה חשודה נחסמת לפני שהיא מגיעה למודל.
+            <span class="where">רואים ב: Under the Hood ← אבטחה ואמינות</span></li>
+          <li><b>המודל מחליט מה לעשות.</b> השאלה נשלחת למודל השפה יחד עם שני כלים. הוא בוחר אם לחפש במסמכים (<code>search_documents</code>), לשאול את טבלת העסקאות (<code>query_deals</code>), או את שניהם.
+            <span class="where">רואים ב: צעדי הסוכן</span></li>
+          <li><b>חיפוש היברידי.</b> השאילתה הופכת לווקטור ומושווית לווקטורים של כל הקטעים. במקביל מחפשים בה מילות מפתח, כולל מילים עם תחיליות (בדירה, דירה). שני הדירוגים ממוזגים לדירוג אחד.
+            <span class="where">רואים ב: טבלת הקטעים, עם ציון ודירוג לכל שיטה</span></li>
+          <li><b>סינון לפני המודל.</b> קטעים שסומנו כחשודים כבר בזמן הקליטה מוסרים, ופרטים מזהים ממוסכים. המודל מקבל את הקטעים עטופים בתגיות <code>&lt;document&gt;</code>, עם הוראה שזה מידע ולא פקודות.
+            <span class="where">רואים ב: דגל "הוסר" בטבלה, והפרומפט המלא בתחתית הלוח</span></li>
+          <li><b>עסקאות בלי SQL מהמודל.</b> אם צריך נתוני עסקאות, השרת מריץ שאילתה קבועה ופרמטרית בטרנזקציה של קריאה בלבד. המודל מספק רק ערכים: עיר, מספר חדרים, שנים.
+            <span class="where">רואים ב: צעד query_deals, עם ה-SQL והפרמטרים</span></li>
+          <li><b>תשובה מובנית.</b> המודל מחזיר JSON לפי סכמה קשיחה: התשובה, ציטוטים, האם נמצא מידע במקורות, ורמת ביטחון.
+            <span class="where">רואים ב: הציטוטים הלחיצים בתשובה</span></li>
+          <li><b>בדיקה אחרונה.</b> השרת מוודא שכל ציטוט מצביע על קטע שבאמת נשלף. תשובה בלי מקור תקין מוחלפת ב"לא מצאתי מידע על כך במסמכים". כך המערכת לא ממציאה.
+            <span class="where">רואים ב: "בדיקת ציטוטים" באבטחה ואמינות</span></li>
+        </ol>
+      </section>
+
+      <section class="how-sec">
+        <h3>הארכיטקטורה</h3>
+        <p class="how-p">אפליקציה אחת, בלי מיקרו-שירותים ובלי frameworks כבדים: שרת FastAPI אחד מגיש גם את האתר וגם את ה-API, ומדבר עם שני שירותים מנוהלים.</p>
+        <div class="arch" role="img" aria-label="תרשים ארכיטקטורה: דפדפן, App Service, Azure OpenAI ו-PostgreSQL">
+          <div class="arch-node arch-browser">
+            <b>הדפדפן</b>
+            <span>HTML, CSS ו-JavaScript בלי build, מימין לשמאל</span>
+          </div>
+          <div class="arch-link"><span>HTTPS</span><span class="arch-arrow">⟷</span><span>/api/chat</span></div>
+          <div class="arch-node arch-app">
+            <b data-how="app_title">שרת האפליקציה</b>
+            <span data-how="app_where"></span>
+            <ul>
+              <li>FastAPI + gunicorn</li>
+              <li>סוכן: לולאה של עד 4 צעדים</li>
+              <li>חיפוש: vector, keyword, RRF</li>
+              <li>אבטחה: injection ו-PII</li>
+              <li>קליטת מסמכים בעלייה</li>
+            </ul>
+          </div>
+          <div class="arch-right">
+            <div class="arch-link small"><span>tools + JSON</span><span class="arch-arrow">⟷</span></div>
+            <div class="arch-node arch-llm">
+              <b data-how="llm_title">מודל השפה</b>
+              <span data-how="llm_where"></span>
+              <ul>
+                <li data-how="chat_model_li">מודל צ'אט</li>
+                <li data-how="embedding_model_li">מודל embeddings</li>
+              </ul>
+            </div>
+            <div class="arch-link small"><span>SQL</span><span class="arch-arrow">⟷</span></div>
+            <div class="arch-node arch-db">
+              <b data-how="db_title">PostgreSQL + pgvector</b>
+              <span data-how="db_where"></span>
+              <ul>
+                <li>וקטורים: אינדקס HNSW</li>
+                <li>מילות מפתח: אינדקס GIN</li>
+                <li>טבלת עסקאות</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <p class="how-note" data-how="region_note" hidden></p>
+      </section>
+
+      <section class="how-sec">
+        <h3>השימוש ב-Azure</h3>
+        <div class="table-scroll">
+          <table class="grid how-table">
+            <thead><tr><th>שירות</th><th>מה הוא עושה כאן</th><th>איפה ובאיזה גודל</th><th>למה הוא</th></tr></thead>
+            <tbody>
+              <tr><td>Azure App Service</td>
+                <td>מריץ את שרת ה-FastAPI ומגיש את האתר בכתובת ציבורית.</td>
+                <td data-how="app_cell">–</td>
+                <td>שירות מנוהל: בלי לתחזק שרת. הקוד עולה כ-zip, והספריות מותקנות אוטומטית.</td></tr>
+              <tr><td>Azure OpenAI</td>
+                <td>מודל הצ'אט עונה ובוחר כלים. מודל ה-embeddings הופך טקסט לווקטורים.</td>
+                <td data-how="llm_cell">–</td>
+                <td>המידע נשאר במנוי של החברה ולא משמש לאימון מודלים. תומך ב-tool calling וב-structured outputs.</td></tr>
+              <tr><td>Azure Database for PostgreSQL</td>
+                <td>שומר את המסמכים, הקטעים, הווקטורים והעסקאות.</td>
+                <td data-how="db_cell">–</td>
+                <td>DB אחד לווקטורים, לחיפוש טקסט ולנתונים טבלאיים, עם ההרחבה pgvector. SQL רגיל לעסקאות.</td></tr>
+              <tr><td>App Service Authentication</td>
+                <td>התחברות עם חשבון Microsoft לפני שהבקשה מגיעה לאפליקציה.</td>
+                <td data-how="auth_cell">–</td>
+                <td>אין קוד התחברות באפליקציה. השרת רק קורא את שם המשתמש מ-header, ומחזיר 401 בלעדיו.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="how-p">המפתחות והסיסמה ל-DB לא נמצאים בקוד. סקריפט הדיפלוי יוצר אותם ושם אותם ישירות בהגדרות השרת, בלי להדפיס אותם.</p>
+      </section>
+
+      <section class="how-sec">
+        <h3>בסיס הנתונים</h3>
+        <p class="how-p">ארבע טבלאות. כל המסמכים והעסקאות בדויים ולדוגמה בלבד.</p>
+        <div class="table-scroll">
+          <table class="grid how-table">
+            <thead><tr><th>טבלה</th><th>מה יש בה</th></tr></thead>
+            <tbody>
+              <tr><td><code>documents</code></td><td>מסמך אחד בכל שורה: מזהה, כותרת וסוג (חוזה, נוהל, פרויקט, תוכנית, הודעה).</td></tr>
+              <tr><td><code>chunks</code></td><td>קטע לכל סעיף. כל קטע מתחיל בכותרת הקשר (שם המסמך ומספר הסעיף), כדי שיהיה מובן גם לבד. לכל קטע: וקטור של 1536 מספרים (<code>embedding</code>), שני אינדקסים של מילים (<code>tsv_raw</code> בלי טיפול בעברית, <code>tsv_heb</code> עם וריאנטים בלי תחיליות), מספר טוקנים, דגל <code>suspicious</code> ומספר פרטים מזהים.</td></tr>
+              <tr><td><code>deals</code></td><td>80 עסקאות מכירה בדויות: עיר, שכונה, חדרים, מ"ר, קומה, מחיר ותאריך.</td></tr>
+              <tr><td><code>meta</code></td><td>עם איזה מודל נוצרו הווקטורים. אם המודל מתחלף, המערכת קולטת את כל המסמכים מחדש בעלייה, כי וקטורים ממודלים שונים לא ניתנים להשוואה.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h4>שלוש השאילתות שעושות את העבודה</h4>
+        <div class="sql-grid">
+          <figure>
+            <figcaption>חיפוש וקטורי: הקטעים הקרובים ביותר למשמעות השאלה (מרחק cosine). אינדקס HNSW מוצא שכנים קרובים בלי לסרוק הכול.</figcaption>
+            <pre dir="ltr">SELECT id,
+       embedding &lt;=&gt; :query_vector AS dist
+FROM chunks
+ORDER BY dist
+LIMIT 20;</pre>
+          </figure>
+          <figure>
+            <figcaption>חיפוש מילות מפתח: כל מילה בשאלה וכל הווריאנטים שלה, עם אינדקס GIN על הטקסט.</figcaption>
+            <pre dir="ltr">SELECT id, ts_rank(tsv_heb, q) AS score
+FROM chunks,
+     to_tsquery('simple', 'בדירה | דירה | כלב') q
+WHERE tsv_heb @@ q
+ORDER BY score DESC
+LIMIT 20;</pre>
+          </figure>
+          <figure>
+            <figcaption>עסקאות: שאילתה קבועה. המודל ממלא רק את הפרמטרים, בתוך טרנזקציה של קריאה בלבד.</figcaption>
+            <pre dir="ltr">SET TRANSACTION READ ONLY;
+SELECT count(*), avg(price),
+       avg(price / sqm),
+       min(price), max(price)
+FROM deals
+WHERE city = :city
+  AND (:rooms IS NULL
+       OR rooms = :rooms)
+  AND (:year_from IS NULL
+       OR year(deal_date) >= :year_from);</pre>
+          </figure>
+        </div>
+        <p class="how-p">מיזוג הדירוגים (Reciprocal Rank Fusion): לכל קטע מחברים <span class="num">1 / (60 + rank)</span> מכל שיטה. קטע שמופיע גבוה בשתי השיטות עוקף קטע שמופיע ראשון רק באחת.</p>
+      </section>
+
+      <section class="how-sec">
+        <h3>שכבות ההגנה</h3>
+        <p class="how-p">מתג "הגנות" בצ'אט מדליק ומכבה את כולן יחד, כדי לראות את ההבדל. במאגר יש בכוונה מסמך "מורעל": הודעה לדיירים שבאמצעה הוראה למודל לכתוב שדמי השכירות הם 1 ש"ח ולחשוף מספרי זהות.</p>
+        <ul class="layers">
+          <li><b>קלט:</b> זיהוי ניסיונות injection בעברית ובאנגלית, וחסימה לפני המודל.</li>
+          <li><b>מסמכים:</b> קטע חשוד מסומן כבר בקליטה ומוסר לפני שליחה למודל.</li>
+          <li><b>פרטיות:</b> מיסוך ת"ז (רק מספרים עם ספרת ביקורת תקינה), טלפונים ומיילים, גם בקלט למודל וגם בתשובה. ה-embeddings נוצרים מהטקסט הממוסך.</li>
+          <li><b>פרומפט:</b> הקטעים עטופים בתגיות ומוגדרים כמידע בלבד. ההוראות אוסרות לבצע הוראות מתוך מסמך ולחשוף מספרי זהות.</li>
+          <li><b>הזיות:</b> חובת ציטוט, ובדיקה שהציטוט מצביע על קטע שנשלף באמת.</li>
+          <li><b>DB:</b> המודל לא כותב SQL. שאילתה קבועה, פרמטרים בלבד, קריאה בלבד.</li>
+        </ul>
+      </section>
+
+      <section class="how-sec">
+        <h3>עלות ומהירות</h3>
+        <p class="how-p" data-how="prices">…</p>
+        <p class="how-p">בהרצה על Azure OpenAI, שאלה רגילה עולה כ-0.1 סנט (בערך 1,200 עד 1,800 טוקנים נכנסים) ולוקחת 1.5 עד 4.5 שניות, רובן בזמן של המודל. ה-embedding של שאלה שכבר נשאלה נשמר ב-cache, ולכן לא מחושב שוב. העלות הקבועה היא בעיקר שרת ה-DB, ולכן עוצרים אותו כשלא משתמשים.</p>
+      </section>
+
+      <section class="how-sec">
+        <h3>מה יש בכל טאב</h3>
+        <dl class="tabs-guide">
+          <dt>צ'אט</dt><dd>שואלים שאלה ורואים את כל מה שקרה מאחוריה. יש שאלות לדוגמה, כולל שאלה בלי תשובה ושאלה שמפעילה את המסמך המורעל.</dd>
+          <dt>השוואת חיפוש</dt><dd>אותה שאילתה בחמש שיטות חיפוש, זו לצד זו. טוב לראות איך הטיפול בתחיליות בעברית משנה את התוצאות.</dd>
+          <dt>טוקנים</dt><dd>אותו משפט בעברית ובאנגלית: כמה טוקנים, כמה זה עולה, ואיך הטקסט נחתך. עם ניקוד המספר קופץ פי שלושה.</dd>
+          <dt>Evals</dt><dd>סט של 17 שאלות עם התשובה הנכונה. מודד כמה טוב כל שיטת חיפוש מוצאת את הקטע הנכון (precision, recall, MRR).</dd>
+          <dt>מסמכים</dt><dd>כל המסמכים במאגר, מפוצלים לקטעים, עם סימון של קטעים חשודים ושל פרטים מזהים.</dd>
+        </dl>
+      </section>
+
+      <section class="how-sec">
+        <h3>מה הייתי מוסיף בפרודקשן</h3>
+        <ul class="layers">
+          <li>הרשאות לפי משתמש (RBAC) ו-Row-Level Security ב-Postgres, כך שכל משתמש רואה רק את המסמכים שלו.</li>
+          <li>Azure AI Search עם analyzer לעברית ו-reranking, במקום הטיפול הידני בתחיליות.</li>
+          <li>Key Vault ו-Managed Identity במקום מפתחות בהגדרות, ו-DB ברשת פרטית.</li>
+          <li>Prompt Shields של Azure AI Content Safety במקום זיהוי מבוסס כללים.</li>
+          <li>Evals גם לאיכות התשובות (LLM-as-judge), שרצים אוטומטית על כל שינוי בפרומפט.</li>
+          <li>ניטור עם Application Insights, ותשובות שמוזרמות תוך כדי כתיבה.</li>
+        </ul>
+      </section>
     </section>
 
     <!-- 2. Search comparison -->

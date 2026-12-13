@@ -99,6 +99,14 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 
 **הרצה חוזרת בטוחה:** הסקריפט מזהה משאבים שכבר קיימים בקבוצה וממשיך מהמקום שבו עצר. אחרי שינוי קוד, הרצה חוזרת רק מעלה את הקוד מחדש.
 
+### דיפלוי אוטומטי מ-GitHub (CI/CD)
+אחרי ההקמה הראשונה, כל push ל-`main` שמשנה קוד עובר דרך `.github/workflows/deploy.yml`:
+1. **test:** Postgres עם pgvector כ-service container, וכל הבדיקות במצב mock (בלי עלות מודל).
+2. **deploy:** רק אם הבדיקות עברו. הספריות נבנות מראש ב-GitHub (wheels של manylinux ל-Python 3.12) ועולות כ-zip מוכן. השרת לא בונה כלום: ב-F1 הבנייה בצד השרת קרסה והפילה את האתר.
+3. **בדיקת חיים:** מחכה ש-`/api/health` יחזיר `ok`.
+
+ההתחברות ל-Azure היא OIDC: בלי סיסמה ב-GitHub. לזהות יש תפקיד Website Contributor על האתר בלבד. הקמה חד-פעמית: `pwsh -File .\deploy\setup-github-deploy.ps1`.
+
 ### במנוי Free Trial (מה שקרה בפועל בדיפלוי של הפרויקט)
 - **PostgreSQL:** ב-swedencentral התקבל `RegionalAllocationFailed` (אין קיבולת ל-B1ms). פתרון: `-DataLocation northeurope`, שמציב את ה-DB באזור אחר. כשה-DB באזור אחר, שם השרת כולל את האזור, כי ניסיון שנכשל משאיר את השם תפוס באזור המקורי לזמן מה.
 - **App Service:** המכסה ל-B1 ול-F1 ב-northeurope הייתה 0. ב-swedencentral היה מקום ל-F1 (חינם). אפשר ליצור את ה-plan מראש באזור שעובד, והסקריפט ישתמש בו:

@@ -292,6 +292,89 @@ table.grid td.best { font-weight: 700; color: var(--primary); }
 .chunk-card p { margin: 0; white-space: pre-wrap; }
 .chunk-card details { margin-top: 6px; font-size: 12px; color: var(--muted); }
 
+/* --- How it works --- */
+.how { max-width: 1080px; }
+.how-intro { margin-bottom: 8px; }
+.how-intro h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 8px; }
+.how-intro p { margin: 0 0 8px; max-width: 72ch; }
+.live-strip {
+  display: flex; flex-wrap: wrap; gap: 0; margin: 14px 0 0; padding: 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
+  width: max-content; max-width: 100%;
+}
+.live-strip > div { padding: 8px 14px; }
+.live-strip > div + div { border-inline-start: 1px solid var(--line); }
+.live-strip dt { font-size: 12px; color: var(--muted); }
+.live-strip dd { margin: 0; font-weight: 600; font-size: 14px; }
+
+.how-sec { padding: 22px 0 4px; border-top: 1px solid var(--line); margin-top: 22px; }
+.how-sec h3 { font-size: 19px; font-weight: 600; margin-bottom: 10px; }
+.how-sec h4 { font-size: 15px; font-weight: 600; margin: 18px 0 8px; }
+.how-p { max-width: 72ch; margin: 0 0 10px; }
+.how-note { max-width: 72ch; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+
+.flow { margin: 0; padding: 0 22px 0 0; max-width: 78ch; }
+.flow li { margin-bottom: 12px; padding-inline-start: 4px; }
+.flow li::marker { font-weight: 700; color: var(--primary); }
+.flow .where { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+
+/* Architecture: drawn on the same blueprint sheet as Under the Hood */
+.arch {
+  display: grid; grid-template-columns: minmax(150px, 0.8fr) auto minmax(220px, 1.1fr) minmax(260px, 1.3fr);
+  align-items: center; gap: 0 4px; padding: 22px;
+  background-color: var(--sheet); color: var(--sheet-ink); border-radius: var(--r);
+  background-image:
+    linear-gradient(var(--sheet-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--sheet-line) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.arch-node {
+  border: 1.5px solid var(--sheet-accent); border-radius: 4px; padding: 10px 12px;
+  background: rgba(19, 35, 58, 0.92);
+}
+.arch-node b { display: block; font-size: 14.5px; }
+.arch-node > span { display: block; font-size: 12px; color: var(--sheet-muted); margin-top: 1px; }
+.arch-node ul { margin: 8px 0 0; padding: 0 16px 0 0; font-size: 12.5px; color: var(--sheet-ink); }
+.arch-node li { margin: 1px 0; }
+.arch-llm { border-color: var(--c-llm); }
+.arch-llm b { color: var(--c-llm); }
+.arch-db { border-color: var(--c-db); }
+.arch-db b { color: var(--c-db); }
+.arch-app b { color: var(--sheet-accent); }
+.arch-browser { border-style: dashed; border-width: 2px; }
+.arch-right { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px 4px; }
+.arch-link {
+  display: flex; flex-direction: column; align-items: center; padding: 0 6px;
+  font-family: var(--mono); font-size: 11px; color: var(--sheet-muted); direction: ltr;
+}
+.arch-arrow { font-size: 22px; line-height: 1; color: var(--sheet-accent); }
+
+.how-table td:first-child { font-weight: 600; white-space: nowrap; }
+.how-table td { vertical-align: top; }
+.how-table code { font-size: 12px; }
+
+.sql-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.sql-grid figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.sql-grid figcaption { font-size: 13px; color: var(--muted); }
+.sql-grid pre {
+  margin: 0; flex: 1; padding: 10px 12px; border-radius: var(--r); overflow-x: auto;
+  background: var(--sheet); color: var(--sheet-ink); text-align: left; font-size: 12px; line-height: 1.5;
+}
+
+.layers { margin: 0; padding: 0 20px 0 0; max-width: 78ch; }
+.layers li { margin-bottom: 6px; }
+.tabs-guide { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; max-width: 84ch; }
+.tabs-guide dt { font-weight: 600; }
+.tabs-guide dd { margin: 0; }
+
+@media (max-width: 960px) {
+  .arch { grid-template-columns: 1fr; gap: 6px; }
+  .arch-link { flex-direction: row; gap: 8px; justify-content: center; padding: 4px 0; }
+  .arch-arrow { transform: rotate(90deg); }
+  .arch-right { grid-template-columns: 1fr; gap: 6px; }
+  .sql-grid { grid-template-columns: 1fr; }
+}
+
 /* --- Dialog --- */
 dialog { border: 1px solid var(--line); border-radius: var(--r); max-width: min(680px, 92vw); padding: 20px 22px; }
 dialog::backdrop { background: rgba(19, 35, 58, .45); }

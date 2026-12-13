@@ -45,9 +45,68 @@ async function loadHeader() {
     badge.className = `provider ${cfg.provider}`;
     badge.title = `chat: ${cfg.chat_model} | embeddings: ${cfg.embedding_model}`;
     $("#user-name").textContent = me.user ? `מחובר: ${me.user}` : "";
+    fillHow(cfg);
   } catch (e) {
     $("#provider-badge").textContent = "השרת לא זמין";
   }
+}
+
+// ---------------------------------------------------------------- how it works
+// Azure region codes -> readable names (only the ones we deploy to, plus a fallback).
+const REGIONS = {
+  swedencentral: "שוודיה", northeurope: "אירלנד", westeurope: "הולנד", francecentral: "צרפת",
+  uksouth: "בריטניה", germanywestcentral: "גרמניה", israelcentral: "ישראל",
+};
+function regionName(code) {
+  if (!code) return null;
+  const key = code.toLowerCase().replace(/\s+/g, "");
+  return REGIONS[key] ? `${REGIONS[key]} (${key})` : code;
+}
+
+async function fillHow(cfg) {
+  const d = cfg.deployment || {};
+  const azure = cfg.provider === "azure";
+  const cloud = d.hosting && d.hosting.startsWith("Azure");
+  const set = (k, v) => $$(`[data-how="${k}"]`).forEach((el) => (el.textContent = v));
+
+  const appWhere = cloud ? [regionName(d.app_region), d.app_sku && `תוכנית ${d.app_sku}`].filter(Boolean).join(", ") : "המחשב המקומי";
+  const dbWhere = d.database && d.database.startsWith("Azure") ? (regionName(d.db_region) || "Azure") : "Docker מקומי";
+  const llmWhere = azure ? (regionName(d.openai_region) || "Azure") : "Mock: רץ מקומית, בלי מפתחות";
+
+  set("hosting", cloud ? `Azure App Service${d.app_region ? `, ${regionName(d.app_region)}` : ""}` : "מחשב מקומי (uvicorn)");
+  set("chat_model", cfg.chat_model);
+  set("embedding_model", cfg.embedding_model);
+  set("database", d.database && d.database.startsWith("Azure") ? `Azure PostgreSQL${d.db_region ? `, ${regionName(d.db_region)}` : ""}` : "PostgreSQL ב-Docker");
+
+  set("app_title", cloud ? "Azure App Service" : "שרת מקומי");
+  set("app_where", appWhere);
+  set("llm_title", azure ? "Azure OpenAI" : "Mock provider");
+  set("llm_where", llmWhere);
+  set("chat_model_li", `צ'אט: ${cfg.chat_model}`);
+  set("embedding_model_li", `Embeddings: ${cfg.embedding_model}`);
+  set("db_title", d.database && d.database.startsWith("Azure") ? "Azure PostgreSQL + pgvector" : "PostgreSQL + pgvector");
+  set("db_where", dbWhere);
+
+  set("app_cell", cloud ? appWhere : "לא בשימוש כרגע: האתר רץ מקומית");
+  set("llm_cell", azure ? `${llmWhere}. ${cfg.chat_model} ו-${cfg.embedding_model}` : "לא בשימוש כרגע: מצב Mock");
+  set("db_cell", d.database && d.database.startsWith("Azure") ? `${dbWhere}. Flexible Server, Burstable B1ms, PostgreSQL 16` : "לא בשימוש כרגע: Docker מקומי");
+  set("auth_cell", d.auth_required ? "פעיל: נדרשת התחברות" : "כבוי כרגע: האתר פתוח");
+
+  // Explain the split regions only when they actually differ.
+  const note = $('[data-how="region_note"]');
+  if (cloud && d.db_region && d.app_region && regionName(d.db_region) !== regionName(d.app_region)) {
+    note.textContent = `שרת האפליקציה ו-Azure OpenAI נמצאים ב${REGIONS[d.app_region.toLowerCase().replace(/\s+/g, "")] || d.app_region}, וה-DB ב${REGIONS[d.db_region] || d.db_region}, כי בזמן הדיפלוי לא הייתה קיבולת לשרת DB קטן באותו אזור. כל שאילתה ל-DB חוצה אזורים ומוסיפה כמה עשרות מילישניות. בפרודקשן הייתי שם את כולם באותו אזור.`;
+    note.hidden = false;
+  }
+
+  const p = cfg.prices_per_million_usd;
+  set("prices", `המחירים שהמערכת משתמשת בהם לחישוב העלות (למיליון טוקנים, הערכה בלבד): קלט למודל $${p.chat_input}, פלט $${p.chat_output}, embeddings $${p.embedding}. הפלט יקר פי ארבעה מהקלט, ולכן התשובות קצרות וממוקדות.`);
+
+  try {
+    const health = await api("/health");
+    const docs = await api("/documents");
+    set("corpus", `${docs.length} מסמכים, ${health.chunks} קטעים`);
+  } catch { set("corpus", "–"); }
 }
 
 // ---------------------------------------------------------------- chat

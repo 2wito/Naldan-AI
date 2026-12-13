@@ -49,5 +49,21 @@ class Settings:
 
 settings = Settings()
 
+
+def deployment_info() -> dict:
+    """Where the app runs, for the "how it works" page. Service and region names
+    only: never hostnames, keys or connection strings."""
+    on_app_service = bool(os.getenv("WEBSITE_SITE_NAME"))  # set by App Service
+    on_azure_db = "postgres.database.azure.com" in settings.database_url
+    return {
+        "hosting": "Azure App Service" if on_app_service else "local (uvicorn)",
+        "app_region": os.getenv("REGION_NAME") or None,  # set by App Service
+        "app_sku": os.getenv("WEBSITE_SKU") or None,  # set by App Service
+        "database": "Azure Database for PostgreSQL Flexible Server" if on_azure_db else "PostgreSQL in Docker (local)",
+        "db_region": os.getenv("DEPLOY_DB_REGION") or None,  # set by deploy script
+        "openai_region": os.getenv("DEPLOY_OPENAI_REGION") or None,  # set by deploy script
+        "auth_required": settings.require_auth,
+    }
+
 DATA_DIR = ROOT / "data"
 DOCS_DIR = DATA_DIR / "docs"

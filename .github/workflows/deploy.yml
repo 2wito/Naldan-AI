@@ -1,0 +1,105 @@
+# CI/CD: every push to main runs the tests, and deploys to Azure App Service only if they pass.
+# Login is OIDC (federated credential): no passwords or publish profiles stored in GitHub.
+# One-time setup: deploy/setup-github-deploy.ps1
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "static/**", "data/**", "requirements.txt", "tests/**", ".github/workflows/deploy.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write   # OIDC token for azure/login
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AZURE_WEBAPP_NAME: app-nadlan-ty4aeo
+  AZURE_RESOURCE_GROUP: rg-nadlan-copilot
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: nadlan
+          POSTGRES_PASSWORD: ci_only
+          POSTGRES_DB: nadlan
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nadlan" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Mock provider (no Azure keys in CI): tests are deterministic and free.
+      DATABASE_URL: postgresql://nadlan:ci_only@localhost:5432/nadlan
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://${{ env.AZURE_WEBAPP_NAME }}.azurewebsites.net
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Same package as deploy/azure-deploy.ps1: app code plus prebuilt packages, no tests/.venv/.env.
+      # Packages are built here, not on App Service: the server-side build crashes on the F1 tier.
+      # manylinux2014 wheels run on the App Service Python 3.12 image (older glibc than this runner).
+      - name: Package
+        run: |
+          mkdir -p pkg
+          cp -r app static data requirements.txt pkg/
+          find pkg -name "__pycache__" -type d -prune -exec rm -rf {} +
+          pip install --quiet --target pkg/.python_packages \
+            --platform manylinux2014_x86_64 --python-version 3.12 --implementation cp --only-binary=:all: \
+            -r requirements.txt
+          (cd pkg && zip -qr ../app.zip .)
+          ls -lh app.zip
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Keep the app's run settings in step with the prebuilt package (idempotent).
+      - name: Configure startup
+        run: |
+          az webapp config appsettings set --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+            --settings SCM_DO_BUILD_DURING_DEPLOYMENT=false PYTHONPATH=/home/site/wwwroot/.python_packages \
+            --output none
+          az webapp config set --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+            --startup-file "python -m gunicorn -w 1 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app.main:app" \
+            --output none
+
+      # --clean removes files of earlier deploys (e.g. a half-finished server-side build).
+      - name: Deploy
+        run: |
+          az webapp deploy --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+            --src-path app.zip --type zip --clean true --track-status false
+
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 30); do
+            body=$(curl -s --max-time 30 "https://$AZURE_WEBAPP_NAME.azurewebsites.net/api/health" || true)
+            if echo "$body" | grep -q '"status":"ok"'; then echo "$body"; exit 0; fi
+            echo "waiting ($i)..."; sleep 10
+          done
+          echo "health check did not pass"; exit 1

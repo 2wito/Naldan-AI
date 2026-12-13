@@ -202,12 +202,14 @@ if (Test-AzExists { az webapp show --name $AppName --resource-group $ResourceGro
 
 Step "Startup command and app settings (values are not printed)"
 az webapp config set --name $AppName --resource-group $ResourceGroup `
-  --startup-file "gunicorn -w $Workers -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app.main:app" `
+  --startup-file "python -m gunicorn -w $Workers -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app.main:app" `
   --always-on false --output none
-# SCM_DO_BUILD_DURING_DEPLOYMENT: App Service runs `pip install -r requirements.txt` on deploy.
+# Packages are prebuilt into .python_packages (see below), so App Service does not build:
+# the server-side build crashed on F1, and skipping it makes deploys faster too.
 # REQUIRE_AUTH is not set here, so re-running never switches auth off once you enabled it.
 az webapp config appsettings set --name $AppName --resource-group $ResourceGroup --output none --settings `
-  "SCM_DO_BUILD_DURING_DEPLOYMENT=true" `
+  "SCM_DO_BUILD_DURING_DEPLOYMENT=false" `
+  "PYTHONPATH=/home/site/wwwroot/.python_packages" `
   "DATABASE_URL=$DatabaseUrl" `
   "AZURE_OPENAI_ENDPOINT=$OpenAIEndpoint" `
   "AZURE_OPENAI_API_KEY=$OpenAIKey" `
@@ -215,7 +217,9 @@ az webapp config appsettings set --name $AppName --resource-group $ResourceGroup
   "AZURE_OPENAI_CHAT_DEPLOYMENT=$ChatModel" `
   "AZURE_OPENAI_EMBEDDING_DEPLOYMENT=$EmbeddingModel" `
   "PRICE_CHAT_INPUT_PER_M=$PriceChatInput" `
-  "PRICE_CHAT_OUTPUT_PER_M=$PriceChatOutput"
+  "PRICE_CHAT_OUTPUT_PER_M=$PriceChatOutput" `
+  "DEPLOY_OPENAI_REGION=$Location" `
+  "DEPLOY_DB_REGION=$DataLocation"
 
 Step "Packaging the code (app, static, data, requirements.txt only)"
 $Stage = Join-Path ([System.IO.Path]::GetTempPath()) "nadlan-deploy-$Suffix"
@@ -227,13 +231,20 @@ foreach ($item in @("app", "static", "data", "requirements.txt")) {
   Copy-Item (Join-Path $RepoRoot $item) -Destination $Stage -Recurse
 }
 Get-ChildItem $Stage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+
+Step "Prebuilding Linux packages for Python 3.12 (wheels only, no server-side build)"
+python -m pip install --quiet --target (Join-Path $Stage ".python_packages") `
+  --platform manylinux2014_x86_64 --python-version 3.12 --implementation cp --only-binary=:all: `
+  -r (Join-Path $RepoRoot "requirements.txt")
+
 # .NET's ZipFile writes forward-slash paths, which Linux App Service needs.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($Stage, $Zip)
 
-Step "Deploying the code (App Service installs requirements: a few minutes)"
+Step "Deploying the code"
+# --clean: remove files of earlier deploys (e.g. a half-finished server-side build).
 az webapp deploy --name $AppName --resource-group $ResourceGroup `
-  --src-path $Zip --type zip --track-status false --output none
+  --src-path $Zip --type zip --clean true --track-status false --output none
 
 Remove-Item $Stage -Recurse -Force
 Remove-Item $Zip -Force
