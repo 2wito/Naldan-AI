@@ -204,6 +204,8 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 
 בצ'אט בוחרים "שואלים על" תיקייה או מסמך. השרת אוכף את הטווח גם על החיפוש וגם על `get_document_fields`, כך שהמודל לא יכול לבקש מסמכים מחוץ לו. עם סינון, החיפוש הווקטורי סורק את השורות המסוננות במקום אינדקס HNSW: עם HNSW הסינון קורה אחרי השליפה, ובתיקייה קטנה הוא היה מחזיר כמעט כלום.
 
+**קבצים לדוגמה:** הכפתור "טעינת קבצים לדוגמה" בטאב מסמכים מעלה 4 מסמכים בדויים לתיקייה "קבצים לדוגמה": חוזה שכירות בעברית (MD), חוזה שכירות באנגלית (PDF), חוזה מכר בעברית (DOCX) ונוהל תחזוקה באנגלית (TXT). הם עוברים בדיוק את אותו תהליך כמו קובץ שמעלים, כך שאפשר להדגים את כל הזרימה בלי מסמכים אמיתיים. הקבצים נמצאים ב-`data/samples/` ונבנים מחדש עם `python scripts/make_samples.py`.
+
 **מגבלות באתר הפתוח:** עד 5MB לקובץ, עד 30 קבצים שהועלו בסך הכול, עד 20 תיקיות. "מסמכי דוגמה" לקריאה בלבד, וה-Evals רצים רק עליה. קבצים שהועלו נשמרים במלואם ב-DB, אז אל תעלו מסמכים עם פרטים אישיים אמיתיים כל עוד האתר פתוח בלי התחברות.
 
 ## מגבלות ומה הייתי מוסיף בפרודקשן
@@ -225,8 +227,8 @@ app/        main.py, config.py, llm.py, mock_agent.py, hebrew.py, chunking.py, d
             retrieval.py, agent.py, security.py, tokens.py, evals.py, ingest.py,
             parsing.py (קריאת קבצים), extraction.py (חילוץ שדות)
 static/     index.html, app.js, style.css
-data/       docs/*.md, deals.csv, golden_set.json
-scripts/    generate_deals.py
+data/       docs/*.md, deals.csv, golden_set.json, samples/ (קבצים לדוגמה להעלאה)
+scripts/    generate_deals.py, make_samples.py
 tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB), upload (DB)
 deploy/     azure-deploy.ps1, setup-github-deploy.ps1
 ```

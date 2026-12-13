@@ -280,3 +280,63 @@ def test_scope_is_enforced_even_if_model_asks_wider(uploaded):
     _, detail = tool_get_document_fields({"collection": None, "doc_id": None}, ctx)
     assert detail["params"]["collection"] == TEST_COLLECTION
     assert {d["doc_id"] for d in detail["documents"]} == {d["id"] for d in uploaded}
+
+
+# --- sample files (the "קבצים לדוגמה" button) ---------------------------------------
+def test_sample_files_parse_and_extract():
+    from pathlib import Path
+
+    from app.main import SAMPLES, SAMPLES_DIR
+
+    types = {}
+    for name in SAMPLES:
+        data = (SAMPLES_DIR / name).read_bytes()
+        parsed = extract_text(name, data)
+        out = extract_fields(parsed.text, name, detect_language(parsed.text))
+        types[name] = out["doc_type"]
+        assert all(v["verified"] for v in out["fields"].values()), name
+        assert "לדוגמה" in parsed.text or "SAMPLE DOCUMENT" in parsed.text, f"{name} must say it is fictional"
+    assert types == {
+        "lease_ramat_gan_he.md": "lease",
+        "lease_austin_en.pdf": "lease",
+        "sale_herzliya_he.docx": "sale_contract",
+        "maintenance_procedure_en.txt": "procedure",
+    }
+    assert {p.suffix for p in Path(SAMPLES_DIR).iterdir()} == {".md", ".pdf", ".docx", ".txt"}
+
+
+def test_sample_endpoint_rejects_unknown_names():
+    from fastapi import HTTPException
+
+    from app.main import CollectionRequest, ingest_sample
+
+    for bad in ("../../.env", "app/config.py", "nope.txt"):
+        with pytest.raises(HTTPException) as e:
+            ingest_sample(bad, CollectionRequest(name="whatever"))
+        assert e.value.status_code == 404
+
+
+@requires_db
+def test_samples_flow_and_rag_question():
+    from app import db
+    from app.agent import run_chat
+    from app.main import SAMPLES, CollectionRequest, ingest_sample, list_samples
+
+    folder = "pytest_samples"
+    with db.pool().connection() as conn:
+        conn.execute("DELETE FROM documents WHERE collection = %s", (folder,))
+        conn.execute("INSERT INTO collections (name) VALUES (%s) ON CONFLICT DO NOTHING", (folder,))
+    try:
+        assert [f["name"] for f in list_samples()["files"]] == list(SAMPLES)
+        ids = {name: ingest_sample(name, CollectionRequest(name=folder))["id"] for name in SAMPLES}
+        # fields question about the English PDF, asked in Hebrew
+        out = run_chat("כמה שכירות משלמים פה?", doc_id=ids["lease_austin_en.pdf"])
+        assert out["found_in_sources"] and "1,950" in out["answer"]
+        # content question answered from the chunks of the procedure (RAG, not fields)
+        out = run_chat("What is the response time for an emergency?", collection=folder)
+        assert out["found_in_sources"] and "4 hours" in out["answer"]
+        assert any(c["doc_id"] == ids["maintenance_procedure_en.txt"] for c in out["citations"])
+    finally:
+        with db.pool().connection() as conn:
+            conn.execute("DELETE FROM documents WHERE collection = %s", (folder,))
+            conn.execute("DELETE FROM collections WHERE name = %s", (folder,))

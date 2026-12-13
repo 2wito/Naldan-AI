@@ -524,7 +524,7 @@ async function loadFolders(select) {
       <span class="count num">${f.documents}</span></button></li>`).join("");
   $$("#folder-list button").forEach((b) => b.addEventListener("click", () => openFolder(b.dataset.name)));
   fillScopeFolders();
-  openFolder(currentFolder);
+  await openFolder(currentFolder);
 }
 
 async function openFolder(name) {
@@ -594,28 +594,43 @@ const dz = $("#dropzone");
 dz.addEventListener("drop", (e) => uploadFiles([...e.dataTransfer.files]));
 
 let uploading = false;
-async function uploadFiles(files) {
-  if (!files.length || uploading) return;
+function uploadFiles(files) {
+  const max = (limits.max_upload_mb || 5) * 1024 * 1024;
+  return runUploads(currentFolder, files.map((file) => ({
+    label: file.name,
+    tooBig: file.size > max,
+    send: () => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("collection", currentFolder);
+      return apiSend("POST", "/upload", form);
+    },
+  })));
+}
+
+// One item at a time, so each gets its own status line and errors stay separate.
+async function runUploads(folder, items) {
+  if (!items.length || uploading) return;
   uploading = true;
-  const folder = currentFolder;
-  for (const file of files) {
+  $("#samples-btn").disabled = true;
+  for (const item of items) {
     const li = document.createElement("li");
-    li.innerHTML = `<b>${esc(file.name)}</b><span class="st">קורא, מחלץ שדות ושומר במאגר…</span>`;
+    li.innerHTML = `<b>${esc(item.label)}</b><span class="st">קורא, מחלץ שדות ושומר במאגר…</span>`;
     $("#upload-status").prepend(li);
-    if (file.size > (limits.max_upload_mb || 5) * 1024 * 1024) {
+    if (item.skip) {
+      $(".st", li).textContent = "כבר נמצא בתיקייה";
+      continue;
+    }
+    if (item.tooBig) {
       li.classList.add("err");
       $(".st", li).textContent = `גדול מ-${limits.max_upload_mb}MB`;
       continue;
     }
-    const form = new FormData();
-    form.append("file", file);
-    form.append("collection", folder);
     try {
-      const res = await apiSend("POST", "/upload", form);
+      const res = await item.send();
       const st = Object.fromEntries(res.processing.steps.map((x) => [x.step, x]));
       li.classList.add("ok");
       $(".st", li).innerHTML = `${num(`${st.extract.fields}`)} שדות (${num(`${st.extract.verified}`)} מאומתים) · ${num(`${st.chunk.chunks}`)} קטעים · ${num(fmt.usd(res.processing.total_cost_usd))} · ${num(fmt.ms(res.processing.total_ms))}`;
-      li.dataset.id = res.id;
       li.addEventListener("click", () => showDoc(res.id));
     } catch (err) {
       li.classList.add("err");
@@ -623,8 +638,33 @@ async function uploadFiles(files) {
     }
   }
   uploading = false;
+  $("#samples-btn").disabled = false;
   await loadFolders(folder);
 }
+
+// Sample files: create the folder if needed, then process the files on the server one by one.
+$("#samples-btn").addEventListener("click", async () => {
+  if (uploading) return;
+  $("#folder-error").hidden = true;
+  let info;
+  try {
+    info = await api("/samples");
+    if (!folders.some((f) => f.name === info.folder)) await api("/collections", { name: info.folder });
+    await loadFolders(info.folder);
+  } catch (err) {
+    $("#folder-error").textContent = err.message;
+    $("#folder-error").hidden = false;
+    return;
+  }
+  const have = new Set((await api(`/documents?collection=${encodeURIComponent(info.folder)}`)).map((d) => d.filename));
+  await runUploads(info.folder, info.files.map((f) => ({
+    label: `${f.title} (${f.kind})`,
+    skip: have.has(f.name),
+    send: () => api(`/samples/${encodeURIComponent(f.name)}`, { name: info.folder }),
+  })));
+  const first = $("#docs-list button");
+  if (first) showDoc(first.dataset.id);
+});
 
 function fieldValue(key, v, currency) {
   if (key === "pets_allowed") return v ? "מותר" : "אסור";

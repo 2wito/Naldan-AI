@@ -297,6 +297,14 @@ table.grid td.best { font-weight: 700; color: var(--primary); }
 .new-folder button { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 12px; cursor: pointer; font-weight: 500; }
 .new-folder button:hover { border-color: var(--primary); color: var(--primary); }
 .form-error { color: var(--danger); font-size: 13px; margin: 6px 0 0; }
+.samples-offer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.samples-offer p { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+button.secondary {
+  width: 100%; padding: 8px 12px; cursor: pointer; font-weight: 500;
+  background: var(--surface); color: var(--primary); border: 1px solid var(--primary); border-radius: var(--r);
+}
+button.secondary:hover { background: var(--primary-soft); }
+button.secondary:disabled { opacity: .55; cursor: progress; }
 
 .upload-box { display: flex; flex-direction: column; gap: 8px; }
 .dropzone {

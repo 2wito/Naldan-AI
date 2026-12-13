@@ -186,7 +186,13 @@ def _extract_mock(text: str, filename: str, language: str) -> tuple[dict, dict]:
         w in text for w in ("שכירות", "השוכר", "המשכיר")
     )
     is_sale = any(w in lower for w in ("purchase agreement", "sale agreement")) or "חוזה מכר" in text
-    doc_type = "lease" if is_lease else "sale_contract" if is_sale else "procedure" if ("נוהל" in text or "procedure" in lower) else "other"
+    head = lower[:200]
+    if "procedure" in head or "נוהל" in head:
+        doc_type = "procedure"
+    elif is_sale and ("sale" in head or "מכר" in head):
+        doc_type = "sale_contract"
+    else:
+        doc_type = "lease" if is_lease else "sale_contract" if is_sale else "procedure" if ("נוהל" in text or "procedure" in lower) else "other"
 
     # English
     v, q = _find(rf"(?:monthly\s+rent|rent)\b[^$\n]{{0,80}}?\$\s?{AMOUNT}", text)
@@ -199,14 +205,14 @@ def _extract_mock(text: str, filename: str, language: str) -> tuple[dict, dict]:
     put("security_deposit", _num(v) if v else None, q)
     for key, pat in (
         ("landlord", r"Landlord\s*[:\-]\s*([A-Z][^\n(,]{2,60})"),
-        ("landlord", r"between\s+([A-Z][^\n(]{2,60}?)\s*\(\s*[\"“]?(?:the\s+)?[\"“]?Landlord"),
+        ("landlord", r"between\s+([A-Z][^(]{2,60}?)\s*\(\s*[\"“]?(?:the\s+)?[\"“]?Landlord"),
         ("tenant", r"Tenant\(?s?\)?\s*[:\-]\s*([A-Z][^\n(,]{2,60})"),
-        ("tenant", r"and\s+([A-Z][^\n(]{2,60}?)\s*\(\s*[\"“]?(?:the\s+)?[\"“]?Tenant"),
+        ("tenant", r"and\s+([A-Z][^(]{2,60}?)\s*\(\s*[\"“]?(?:the\s+)?[\"“]?Tenant"),
         ("property_address", r"(?:premises|property)\s+(?:located\s+at|known\s+as|at)\s*:?\s*([^\n(;]{5,120}?)(?=\s*\(|[;\n]|\.\s)"),
         ("property_address", r"(?:Property\s+)?Address\s*:\s*([^\n]{5,120})"),
     ):
         v, q = _find(pat, text, re.IGNORECASE if key == "property_address" else 0)
-        put(key, v.strip(" ,.\"”") if v else None, q)
+        put(key, " ".join(v.split()).strip(" ,.\"”") if v else None, q)
     for key, pat in (
         ("start_date", rf"(?:commenc\w*|begin\w*|start\w*)\s+(?:on\s+)?(?:date\s*[:\-]?\s*)?({DATE_EN})"),
         ("end_date", rf"(?:end\w*|terminat\w*|expir\w*)\s+(?:on\s+)?(?:date\s*[:\-]?\s*)?({DATE_EN})"),
@@ -224,9 +230,11 @@ def _extract_mock(text: str, filename: str, language: str) -> tuple[dict, dict]:
         if re.search(r"allow|permit|prohibit", s):
             put("pets_allowed", not re.search(r"\bnot\b|\bno\b|prohibit", s), m.group(0).strip())
             break
-    v, q = _find(r"(\d{1,3})\s+days'?\s*(?:prior\s+)?(?:written\s+)?notice", text)
+    v, q = _find(r"(?:terminat|end|vacat)[^.\n]{0,80}?(\d{1,3})\s+days'?\s*(?:prior\s+)?(?:written\s+)?notice", text)
+    if v is None:
+        v, q = _find(r"(\d{1,3})\s+days'?\s*(?:prior\s+)?(?:written\s+)?notice", text)
     put("notice_period_days", int(v) if v else None, q)
-    city_m = re.search(r",\s*([A-Z][a-z]+(?:\s[A-Z][a-z]+)*),\s*(?:CA|California)\b", text)
+    city_m = re.search(r",\s*([A-Z][a-z]+(?:\s[A-Z][a-z]+)*),\s*(?:[A-Z]{2}\s+\d{5}|California)\b", text)
     if city_m:
         put("city", city_m.group(1), city_m.group(0).strip(", "))
 
@@ -238,8 +246,8 @@ def _extract_mock(text: str, filename: str, language: str) -> tuple[dict, dict]:
     v, q = _find(rf"(?:פיקדון|פקדון|ערבון|ערבות|ביטחון|בטחון)[^\n]{{0,60}}?{AMOUNT}\s*(?:ש\"?ח|₪|שקלים)", text, 0)
     put("security_deposit", _num(v) if v else None, q)
     for key, pat in (
-        ("landlord", r"המשכיר(?:ים)?\s*[:\-]\s*([א-ת\"' ]{3,40}?)(?=\s*[,(\n]|\s+ת\.?ז|$)"),
-        ("tenant", r"השוכר(?:ים)?\s*[:\-]\s*([א-ת\"' ]{3,40}?)(?=\s*[,(\n]|\s+ת\.?ז|$)"),
+        ("landlord", r"המשכיר(?:ה|ים)?\s*[:\-]\s*([א-ת\"' ]{3,40}?)(?=\s*[,(\n]|\s+ת\.?ז|$)"),
+        ("tenant", r"השוכר(?:ת|ים)?\s*[:\-]\s*([א-ת\"' ]{3,40}?)(?=\s*[,(\n]|\s+ת\.?ז|$)"),
         ("property_address", r"(?:כתובת(?:\s+הנכס)?|הנכס\s+ברחוב)\s*[:\-]?\s*([^\n.]{4,60})"),
     ):
         v, q = _find(pat, text, 0)
@@ -250,6 +258,10 @@ def _extract_mock(text: str, filename: str, language: str) -> tuple[dict, dict]:
     ):
         v, q = _find(pat, text, 0)
         put(key, _to_iso(v, True) if v else None, q)
+    v, q = _find(r"(?:תקופת\s+(?:ה)?שכירות|לתקופה\s+של)[^\n.]{0,20}?(\d{1,2})\s+חודשים", text, 0)
+    put("term_months", int(v) if v else None, q)
+    v, q = _find(r"הודעה\s+מוקדמת\s+של\s+(\d{1,3})\s+(?:יום|ימים)", text, 0)
+    put("notice_period_days", int(v) if v else None, q)
     for m in re.finditer(r"[^.\n]*(?:חיות|חיית|בעלי\s+חיים|כלב)[^.\n]*", text):
         s = m.group(0)
         if re.search(r"אסור|לא\s+(?:יוחזק|יורשה|תותר|מותר)", s):

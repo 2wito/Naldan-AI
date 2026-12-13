@@ -141,11 +141,14 @@ def _overlap(keywords: list[str], sentence: str) -> float:
 
 
 def _split(body: str) -> tuple[str, list[str]]:
-    """(contextual header line, sentences of the body)."""
+    """(contextual header line, candidate answers): each sentence, plus each pair of
+    consecutive sentences on the same line ("Emergency: ... Response within 4 hours.")."""
     lines = body.splitlines()
     out = []
     for line in lines[1:]:
-        out.extend(s.strip() for s in re.split(r"(?<=[.!?])\s+", line) if s.strip())
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", line) if s.strip()]
+        out.extend(sents)
+        out.extend(f"{a} {b}" for a, b in zip(sents, sents[1:]))
     return (lines[0] if lines else ""), out
 
 
@@ -199,6 +202,7 @@ def _final_answer(question: str, tool_msgs: list[str], scoped: bool) -> dict:
             # The contextual header counts toward the match (it names the doc and
             # section); the sentence's own overlap breaks ties between sentences.
             score = _overlap(keywords, f"{header} {sent}") + 0.01 * _overlap(keywords, sent)
+            score -= 0.001 * sent.count(". ")  # on a tie, prefer the shorter answer
             if score > best[0]:
                 best = (score, d, sent)
     score, doc, sent = best

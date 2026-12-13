@@ -1,0 +1,23 @@
+MAINTENANCE REQUEST PROCEDURE - EXAMPLE PROPERTY MANAGEMENT
+SAMPLE DOCUMENT ONLY. The company and all details are fictional.
+
+1. PURPOSE
+This procedure defines how tenants report maintenance problems and how quickly the management team responds.
+
+2. HOW TO REPORT
+Tenants report problems through the tenant portal or by phone to the service desk, Sunday to Thursday, 08:00-18:00.
+Every request receives a ticket number within 2 hours.
+
+3. PRIORITY LEVELS
+Emergency: flooding, gas smell, no electricity in the whole unit, a broken main door lock. Response within 4 hours, 24/7.
+Urgent: no hot water, a broken refrigerator supplied by the landlord, a leaking pipe. Response within 1 business day.
+Routine: dripping faucet, a stuck window, wall paint. Response within 5 business days.
+
+4. ACCESS TO THE UNIT
+The technician will coordinate a visit at least 24 hours in advance, except in emergencies.
+
+5. COSTS
+Repairs caused by normal wear are paid by the landlord. Damage caused by the tenant or guests is charged to the tenant after a written estimate.
+
+6. ESCALATION
+If a request is not handled within the stated time, the tenant may escalate to the property manager, who must reply within 1 business day.

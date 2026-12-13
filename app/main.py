@@ -251,6 +251,13 @@ def delete_collection(name: str):
 
 @api.post("/upload")
 def upload(file: UploadFile = File(...), collection: str = Form(...)):
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    filename = (file.filename or "upload").replace("\\", "/").rsplit("/", 1)[-1][:120]
+    return _ingest_checked(filename, data, collection)
+
+
+def _ingest_checked(filename: str, data: bytes, collection: str) -> dict:
+    """Shared by uploads and sample files: folder checks, limits, then the ingest pipeline."""
     with db.pool().connection() as conn:
         if not conn.execute("SELECT 1 FROM collections WHERE name = %s", (collection,)).fetchone():
             raise HTTPException(404, "התיקייה לא נמצאה")
@@ -259,10 +266,8 @@ def upload(file: UploadFile = File(...), collection: str = Form(...)):
         uploaded = conn.execute("SELECT count(*) FROM documents WHERE source = 'upload'").fetchone()[0]
     if uploaded >= MAX_UPLOADED_DOCS:
         raise HTTPException(400, f"הגעתם למקסימום של {MAX_UPLOADED_DOCS} קבצים. מחקו קבצים כדי להעלות חדשים.")
-    data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, f"הקובץ גדול מ-{MAX_UPLOAD_BYTES // (1024 * 1024)}MB")
-    filename = (file.filename or "upload").replace("\\", "/").rsplit("/", 1)[-1][:120]
     try:
         return ingest_upload(filename, data, collection)
     except (ParseError, UploadError) as e:
@@ -270,6 +275,37 @@ def upload(file: UploadFile = File(...), collection: str = Form(...)):
     except Exception as e:  # model / embedding errors: report, do not leak internals
         log.exception("upload failed")
         raise HTTPException(502, f"העיבוד נכשל: {type(e).__name__}") from e
+
+
+# --- Sample files: fictional documents that go through the same upload pipeline ---------
+SAMPLES_DIR = ROOT / "data" / "samples"
+SAMPLE_FOLDER = "קבצים לדוגמה"
+SAMPLES = {  # file name -> how the UI describes it
+    "lease_ramat_gan_he.md": {"title": "חוזה שכירות, רמת גן", "language": "he"},
+    "lease_austin_en.pdf": {"title": "Lease agreement, Austin", "language": "en"},
+    "sale_herzliya_he.docx": {"title": "חוזה מכר דירה, הרצליה", "language": "he"},
+    "maintenance_procedure_en.txt": {"title": "Maintenance procedure", "language": "en"},
+}
+
+
+@api.get("/samples")
+def list_samples():
+    out = []
+    for name, meta in SAMPLES.items():
+        path = SAMPLES_DIR / name
+        if path.exists():
+            out.append({"name": name, "kind": path.suffix.lstrip(".").upper(), "size": path.stat().st_size, **meta})
+    return {"folder": SAMPLE_FOLDER, "files": out}
+
+
+@api.post("/samples/{name}")
+def ingest_sample(name: str, req: CollectionRequest):
+    if name not in SAMPLES:  # whitelist: never build a path from user input
+        raise HTTPException(404, "קובץ הדוגמה לא נמצא")
+    path = SAMPLES_DIR / name
+    if not path.exists():
+        raise HTTPException(404, "קובץ הדוגמה לא נמצא")
+    return _ingest_checked(name, path.read_bytes(), req.name.strip())
 
 
 app.include_router(public)
