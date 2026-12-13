@@ -121,3 +121,33 @@ def test_unlinked_lease_is_not_indexed(client, fake_cbs):
     out = ask(client, "האם שכר הדירה בכפר סבא צמוד למדד?")
     assert "לא צמוד" in out["answer"]
     assert not any(s.get("name") == "index_amount" for s in out["trace"]["steps"])
+
+
+from tests.test_mcp_web import web  # noqa: E402,F401  (fixture: fake MCP search server)
+
+
+def test_web_toggle_answers_from_the_web_with_url_citation(client, web):
+    web()
+    q = "מה השכירות הממוצעת בשכונת חרוזים ברמת גן?"
+    off = ask(client, q)
+    assert off["trace"]["web_search"] is False
+    assert not any(s.get("name") == "web_search" for s in off["trace"]["steps"])
+    on = ask(client, q, web=True)
+    assert on["trace"]["web_search"] is True
+    step = next(s for s in on["trace"]["steps"] if s.get("name") == "web_search")
+    assert [p["method"] for p in step["protocol"]] == ["initialize", "notifications/initialized", "tools/list", "tools/call"]
+    assert on["found_in_sources"] and "6,900" in on["answer"]
+    assert on["citations"] == [{"doc_id": "web", "section": "https://example-realestate.test/ramat-gan/harozim",
+                                "quote": on["citations"][0]["quote"]}]
+    assert on["trace"]["citation_check"]["dropped"] == []
+
+
+def test_web_citation_to_an_unfetched_url_is_dropped():
+    from app.agent import _check_citations
+    ctx = {"retrieved": set(), "used_deals": False, "used_cpi": False, "field_docs": set(),
+           "web_urls": {"https://a.test/x"}, "english": False}
+    answer = {"answer": "x", "found_in_sources": True, "confidence": "high",
+              "citations": [{"doc_id": "web", "section": "https://made-up.test/", "quote": "q"}]}
+    trace = {}
+    _check_citations(answer, ctx, trace)
+    assert answer["citations"] == [] and trace["citation_check"]["overridden_to_not_found"] is True

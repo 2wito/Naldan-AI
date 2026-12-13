@@ -60,6 +60,9 @@ NOT_LINKED_RE = re.compile(r"אינם צמודים|לא צמודים|אינו צ
 HE_DATE_RE = re.compile(r"(\d{1,2})\s*ב?(" + "|".join(HE_MONTHS) + r")\s*(20\d\d)")
 NUM_DATE_RE = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](20\d\d)\b")
 EN_DATE_RE = re.compile(r"\b(" + "|".join(EN_MONTHS) + r")\s+(\d{1,2}),?\s+(20\d\d)", re.IGNORECASE)
+WEB_WORDS = {"ממוצע", "ממוצעת", "מחיר", "מחירי", "מחירים", "מטר", "למטר", "מ\"ר", "למ\"ר", "שכונה", "שכונת", "שוק",
+             "average", "price", "prices", "market", "neighborhood", "sqm"}
+WEB_RE = re.compile(r'<web_result url="([^"]*)" title="([^"]*)">\n?(.*?)\n?</web_result>', re.DOTALL)
 MIN_OVERLAP = 0.6  # share of question keywords that must appear in the sentence
 PASSAGES_TO_SCAN = 3
 
@@ -162,6 +165,32 @@ def _index_answer(question: str, docs: list[dict], result: dict) -> dict:
             cites.append((facts["date_doc"]["doc_id"], facts["date_doc"]["section"], facts["date_doc"]["body"].split("\n", 1)[-1][:120]))
     cites.append(("cpi", "index_amount", f"{b['month']}: {b['value']} → {t['month']}: {t['value']} ({result['change_pct']}%)"))
     return _answer(text, cites, True, "high")
+
+
+def _web_intent(question: str) -> bool:
+    words = set(hebrew.tokenize(question.lower())) | set(hebrew.expand(hebrew.tokenize(question)))
+    return bool(words & WEB_WORDS)
+
+
+def _web_answer(question: str, tool_msgs: list[str]) -> dict | None:
+    """Extractive answer from web results: the best-matching sentence, cited by its URL."""
+    results = [(html.unescape(u), html.unescape(t), html.unescape(b)) for m in tool_msgs for u, t, b in WEB_RE.findall(m)]
+    results = [r for r in results if not r[2].startswith("קטע הוסר")]
+    keywords = hebrew.query_keywords(question)
+    best = (0.0, None, None)
+    for url, title, body in results:
+        for sent in [x.strip() for x in re.split(r"(?<=[.!?])\s+", body) if x.strip()]:
+            score = _overlap(keywords, f"{title} {sent}") + 0.01 * _overlap(keywords, sent)
+            if score > best[0]:
+                best = (score, url, sent)
+    score, url, sent = best
+    if not url or score < 0.5:
+        return None
+    english = _is_english(question)
+    host = re.sub(r"^www\.", "", re.sub(r"^https?://([^/]+).*", r"\1", url))
+    text = (f"According to a web source ({host}): {sent} This is web information, not an official figure, and it changes."
+            if english else f"לפי מקור באינטרנט ({host}): {sent} זה מידע מהאינטרנט, לא נתון רשמי, והוא משתנה.")
+    return _answer(text, [("web", url, sent[:200])], True, "medium")
 
 
 def _field_intent(question: str) -> str | None:
@@ -327,6 +356,8 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
         deal_args = _deals_args(question)
         if deal_args:
             calls.append({"id": "call_2", "name": "query_deals", "arguments": json.dumps(deal_args, ensure_ascii=False)})
+        if any(t["function"]["name"] == "web_search" for t in tools) and _web_intent(question) and not deal_args:
+            calls.append({"id": "call_6", "name": "web_search", "arguments": json.dumps({"query": question}, ensure_ascii=False)})
         # Rule-based "model": read extracted fields when a folder/document is selected.
         if scoped and _field_intent(question) and any(t["function"]["name"] == "get_document_fields" for t in tools):
             calls.append({"id": "call_3", "name": "get_document_fields",
@@ -355,6 +386,14 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
                           if x["doc_id"] == facts["doc"]["doc_id"] and NOT_LINKED_RE.search(x["body"])), facts["rent_quote"])
             content = json.dumps(_answer(text, [(facts["doc"]["doc_id"], facts["doc"]["section"], quote)], True, "high"), ensure_ascii=False)
             return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}
+
+    if "web_search" in called:
+        web = _web_answer(question, tool_msgs)
+        final = _final_answer(question, [m for m in tool_msgs if not m.lstrip().startswith("<web_result")], scoped)
+        if web and not final["found_in_sources"]:
+            final = web  # the documents did not answer: use the web
+        content = json.dumps(final, ensure_ascii=False)
+        return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}
 
     content = json.dumps(_final_answer(question, tool_msgs, scoped), ensure_ascii=False)
     return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}

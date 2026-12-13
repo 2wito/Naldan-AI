@@ -113,6 +113,15 @@ async function loadHeader() {
     $("#provider-dot").title = badge.textContent;
     $("#chat-model").textContent = cfg.provider === "mock" ? "mock-rule-agent (בלי Azure)" : `${cfg.chat_model} ב-Azure OpenAI`;
     $("#user-name").textContent = me.user ? `מחובר: ${me.user}` : "";
+    const w = cfg.web_search || {};
+    $("#web").disabled = !w.enabled;
+    $("#web-state").textContent = w.enabled ? "כבוי" : "לא מוגדר";
+    $("#web-switch").title = w.enabled
+      ? `הסוכן יכול לחפש באינטרנט דרך שרת MCP (${w.server}, כלי ${w.tool})`
+      : "חיפוש באינטרנט לא מוגדר בשרת: חסר מפתח (WEB_MCP_KEY)";
+    $("#web-switch").classList.toggle("off", !w.enabled);
+    const wc = document.querySelector('[data-how="web_cell"]');
+    if (wc) wc.textContent = w.enabled ? `מוגדר: ${w.server}, כלי ${w.tool}` : "לא מוגדר כרגע (אין מפתח בשרת)";
     fillHow(cfg);
   } catch (e) {
     $("#provider-badge").textContent = "השרת לא זמין";
@@ -182,12 +191,20 @@ async function fillHow(cfg) {
 // ---------------------------------------------------------------- chat
 const tempInput = $("#temperature");
 tempInput.addEventListener("input", () => ($("#temp-val").textContent = tempInput.value));
+$("#web").addEventListener("change", (e) => {
+  $("#web-state").textContent = e.target.checked ? "פעיל" : "כבוי";
+});
 $("#defenses").addEventListener("change", (e) => {
   $("#defenses-state").textContent = e.target.checked ? "פעילות" : "כבויות";
 });
 $$(".samples .chip").forEach((c) =>
   c.addEventListener("click", () => {
     if (busy) return;
+    const web = $("#web");
+    if (c.dataset.web && !web.disabled && !web.checked) {
+      web.checked = true;
+      web.dispatchEvent(new Event("change"));
+    }
     $("#question").value = c.textContent;
     ask();
   })
@@ -230,6 +247,7 @@ async function ask() {
     temperature: Number(tempInput.value),
     top_k: Number($("#top_k").value),
     defenses: $("#defenses").checked,
+    web: $("#web").checked,
     collection: $("#scope-collection").value || null,
     doc_id: $("#scope-doc").value || null,
   };
@@ -260,6 +278,10 @@ $("#new-chat").addEventListener("click", () => {
   $("#question").focus();
 });
 
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
+}
+
 const CONF = { high: "ביטחון גבוה", medium: "ביטחון בינוני", low: "ביטחון נמוך" };
 function renderAnswer(res) {
   const cls = res.blocked ? "blocked" : res.found_in_sources ? "" : "not-found";
@@ -267,6 +289,8 @@ function renderAnswer(res) {
     .map((c) =>
       c.doc_id === "deals"
         ? `<span class="tag">מקור: טבלת עסקאות (query_deals)</span>`
+        : c.doc_id === "web" && /^https?:\/\//.test(c.section)
+        ? `<a class="tag web-tag" href="${esc(c.section)}" target="_blank" rel="noopener noreferrer" title="${esc(c.quote)}">מקור באינטרנט: ${esc(hostOf(c.section))}</a>`
         : c.doc_id === "cpi"
         ? `<a class="tag cpi-tag" href="https://www.cbs.gov.il/he/Pages/default.aspx" target="_blank" rel="noopener" title="${esc(c.quote)}">מקור: מדד המחירים לצרכן, הלמ"ס (נתון חי)</a>`
         : c.section === "fields"
@@ -278,6 +302,7 @@ function renderAnswer(res) {
   if (res.blocked) tags.push(`<span class="tag danger">נחסם לפני המודל</span>`);
   else tags.push(`<span class="tag">${CONF[res.confidence] || res.confidence}</span>`);
   if (!res.trace.defenses) tags.push(`<span class="tag danger">הגנות כבויות</span>`);
+  if (res.trace.web_search) tags.push(`<span class="tag">חיפוש באינטרנט פעיל</span>`);
   const div = addMsg(`bot ${cls}`, `<div>${esc(res.answer)}</div><div class="meta">${cites}${tags.join("")}</div>`);
   $$(".cite", div).forEach((b) => b.addEventListener("click", () =>
     b.dataset.section === "fields" ? openFieldsCitation(b.dataset.doc, b.dataset.quote) : openChunk(b.dataset.doc, b.dataset.section)));
@@ -452,6 +477,20 @@ function renderStep(s) {
       <div class="step-meta">מסמכים: ${docs}</div>
       ${s.ignored_doc_id ? `<div class="step-meta">המודל ביקש doc_id שלא קיים (${num(esc(s.ignored_doc_id))}), אז השרת החזיר את כל המסמכים בטווח.</div>` : ""}
       <pre>${esc(s.sql || "")}\n\nparams = ${esc(JSON.stringify(s.params))}</pre>`;
+  } else if (s.name === "web_search") {
+    if (s.error) {
+      extra = `<div class="step-meta">שגיאה: ${esc(s.error)}</div>`;
+    } else {
+      const sv = s.server || {};
+      const proto = (s.protocol || []).map((p) => `<li><code>${esc(p.method)}</code> ${num(`${p.status} · ${fmt.ms(p.ms)}`)}</li>`).join("");
+      const results = (s.results || []).map((r) => `<li>${/^https?:\/\//.test(r.url)
+        ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title || hostOf(r.url))}</a>` : esc(r.title)}
+        <span class="muted">${esc(hostOf(r.url))}</span>${r.removed ? ' <span class="tag danger">הוסר: injection</span>' : ""}</li>`).join("");
+      extra = `<div class="step-meta">לקוח MCP ← שרת ${esc(sv.host || "")}${sv.name ? ` (${esc(sv.name)}${sv.version ? " " + esc(sv.version) : ""})` : ""} · כלי <code>${esc(sv.tool || "")}</code> · פרוטוקול ${num(esc(sv.protocol_version || ""))} · ${num(fmt.ms(s.api_ms))}</div>
+      <div class="step-meta">שלבי הפרוטוקול (JSON-RPC):</div><ol class="mcp-proto">${proto}</ol>
+      <div class="step-meta">ארגומנטים לפי הסכמה של הכלי: ${num(esc(JSON.stringify(s.mcp_arguments || {})))}</div>
+      <div class="step-meta">תוצאות (${(s.results || []).length}):</div><ul class="web-results">${results || "<li>אין</li>"}</ul>`;
+    }
   } else if (s.name === "index_amount") {
     const r = s.result;
     extra = r

@@ -198,6 +198,11 @@ check("preview: absolute og:image", 'property="og:image" content="http' in page 
 for asset in ("og.png", "favicon.svg", "apple-touch-icon.png"):
     check(f"preview: {asset} served", status(c.get(f"{BASE}/{asset}"), 200))
 
+cfg = c.get(API + "/config").json()
+check("web search: config says if it is set up", isinstance(cfg.get("web_search", {}).get("enabled"), bool))
+r = post("/chat", json={"question": "מה זמן התגובה לקריאה דחופה?", "web": True})
+check("web search: web=true answers", status(r, 200) and r.json()["trace"]["web_search"] == cfg["web_search"]["enabled"], r.text[:150])
+
 # ------------------------------------------------------------------ cleanup
 r = c.delete(f"{API}/collections/{FOLDER}")
 check("folder: delete with its documents", status(r, 200) and r.json().get("documents", 0) >= 2, r.text[:150])

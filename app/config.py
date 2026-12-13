@@ -36,6 +36,14 @@ class Settings:
     docintel_key: str = os.getenv("DOCINTEL_KEY", "").strip()
     price_ocr_per_1k_pages: float = _float("PRICE_OCR_PER_1K_PAGES", 1.50)  # S0 read model, estimate
     require_auth: bool = os.getenv("REQUIRE_AUTH", "false").lower() == "true"
+    # Web search through a remote MCP server (default: Tavily). Empty key -> the chat toggle is off.
+    web_mcp_url: str = os.getenv("WEB_MCP_URL", "https://mcp.tavily.com/mcp/").strip()
+    web_mcp_key: str = os.getenv("WEB_MCP_KEY", "").strip()
+    web_mcp_tool: str = os.getenv("WEB_MCP_TOOL", "tavily_search").strip()
+
+    @property
+    def web_search_enabled(self) -> bool:
+        return bool(self.web_mcp_url and self.web_mcp_key)
 
     @property
     def provider(self) -> str:

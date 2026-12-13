@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import db
+from app import db, mcp_web
 from app.agent import run_chat
 from app.config import DOCS_DIR, ROOT, deployment_info, settings
 from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload
@@ -92,6 +92,8 @@ def config():
             "note": "הערכה בלבד – לאמת מול מחירון Azure",
         },
         "modes": MODES,
+        "web_search": {"enabled": settings.web_search_enabled, "server": mcp_web.server_host(),
+                       "tool": settings.web_mcp_tool},
         "deployment": deployment_info(),
     }
 
@@ -105,12 +107,13 @@ class ChatRequest(BaseModel):
     # Optional scope: search only one folder, or one document.
     collection: str | None = Field(None, max_length=40)
     doc_id: str | None = Field(None, max_length=40)
+    web: bool = False  # offer the web_search tool (MCP); ignored if the server has no key
 
 
 @api.post("/chat")
 def chat(req: ChatRequest):
     return run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses,
-                    collection=req.collection or None, doc_id=req.doc_id or None)
+                    collection=req.collection or None, doc_id=req.doc_id or None, web=req.web)
 
 
 class SearchRequest(BaseModel):
