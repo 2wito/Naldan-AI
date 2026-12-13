@@ -73,7 +73,7 @@ class ContentFiltered(Exception):
 
 
 def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, temperature: float,
-         require_tool: bool = False) -> dict:
+         require_tool: bool | str = False) -> dict:
     if settings.provider == "mock":
         from app.mock_agent import mock_chat
 
@@ -88,7 +88,9 @@ def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, 
     if tools:
         kwargs["tools"] = tools
         kwargs["parallel_tool_calls"] = False  # required for strict structured outputs
-        if require_tool:
+        if isinstance(require_tool, str):
+            kwargs["tool_choice"] = {"type": "function", "function": {"name": require_tool}}
+        elif require_tool:
             kwargs["tool_choice"] = "required"  # no answering from memory before retrieving
     import openai
 

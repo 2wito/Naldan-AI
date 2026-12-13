@@ -878,3 +878,6 @@ a.tag.web-tag:hover { text-decoration: underline; }
 .timeline .mcp-proto li, .timeline .web-results li { padding: 0; }
 .timeline .mcp-proto li::before, .timeline .web-results li::before { content: none; }
 .timeline .mcp-proto { list-style: decimal; } .timeline .web-results { list-style: disc; }
+
+button.tag.web-retry { cursor: pointer; border: 0; font: inherit; font-size: 12px; color: #fff; background: #0A84FF; }
+button.tag.web-retry:hover { background: #0071e3; }

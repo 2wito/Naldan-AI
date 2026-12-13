@@ -254,7 +254,7 @@ async function ask() {
   try {
     const res = await api("/chat", body);
     pending.remove();
-    renderAnswer(res);
+    renderAnswer(res, q);
     renderHood(res.trace);
   } catch (e) {
     pending.className = "msg bot blocked";
@@ -283,7 +283,7 @@ function hostOf(url) {
 }
 
 const CONF = { high: "ביטחון גבוה", medium: "ביטחון בינוני", low: "ביטחון נמוך" };
-function renderAnswer(res) {
+function renderAnswer(res, question) {
   const cls = res.blocked ? "blocked" : res.found_in_sources ? "" : "not-found";
   const cites = res.citations
     .map((c) =>
@@ -303,6 +303,9 @@ function renderAnswer(res) {
   else tags.push(`<span class="tag">${CONF[res.confidence] || res.confidence}</span>`);
   if (!res.trace.defenses) tags.push(`<span class="tag danger">הגנות כבויות</span>`);
   if (res.trace.web_search) tags.push(`<span class="tag">חיפוש באינטרנט פעיל</span>`);
+  if (res.trace.web_fallback) tags.push(`<span class="tag" title="המסמכים לא ענו, אז השרת ביקש מהמודל לחפש באינטרנט">המסמכים לא ענו: חיפשתי באינטרנט</span>`);
+  const offerWeb = !res.blocked && !res.found_in_sources && !res.trace.web_search && !$("#web").disabled && question;
+  if (offerWeb) tags.push(`<button type="button" class="tag web-retry">לחפש את זה באינטרנט</button>`);
   if (res.citations.some((c) => c.doc_id === "web")) {
     tags.push(`<span class="tag warn">מידע מהאינטרנט: לא נתון רשמי, ומשתנה</span>`);
     const wn = (res.trace.citation_check || {}).web_numbers;
@@ -312,6 +315,16 @@ function renderAnswer(res) {
   const div = addMsg(`bot ${cls}`, `<div>${esc(res.answer)}</div><div class="meta">${cites}${tags.join("")}</div>`);
   $$(".cite", div).forEach((b) => b.addEventListener("click", () =>
     b.dataset.section === "fields" ? openFieldsCitation(b.dataset.doc, b.dataset.quote) : openChunk(b.dataset.doc, b.dataset.section)));
+  const retry = $(".web-retry", div);
+  if (retry) retry.addEventListener("click", () => {
+    if (busy) return;
+    const web = $("#web");
+    web.checked = true;
+    web.dispatchEvent(new Event("change"));
+    retry.remove();
+    $("#question").value = question;
+    ask();
+  });
 }
 
 // cache of loaded documents for the citation dialog

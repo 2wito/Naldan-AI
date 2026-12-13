@@ -131,10 +131,12 @@ def _tool_schema(session: Session) -> dict:
     return tool
 
 
-def _arguments(tool: dict, query: str) -> dict:
+def _arguments(tool: dict, query: str, domains: list[str] | None = None) -> dict:
     """Only arguments the tool's own input schema declares."""
     props = (tool.get("inputSchema") or {}).get("properties") or {}
     args = {"query": query}
+    if domains and "include_domains" in props:
+        args["include_domains"] = domains
     wanted = {"max_results": MAX_RESULTS, "search_depth": "basic", "topic": "general", "country": "israel",
               "include_raw_content": False, "include_images": False}
     for k, v in wanted.items():
@@ -175,6 +177,24 @@ def _results(call_result: dict) -> list[dict]:
     return out
 
 
+# Real-estate sites asked first (Tavily's include_domains); an open search follows when they return too little.
+PREFERRED_DOMAINS = ["madlan.co.il", "yad2.co.il", "nadlan.gov.il", "homeless.co.il", "onmap.co.il"]
+MIN_PREFERRED = 2
+
+
+def _call(s: "Session", args: dict) -> list[dict]:
+    result = s.request("tools/call", {"name": settings.web_mcp_tool, "arguments": args})
+    if result.get("isError"):
+        msg = " ".join(c.get("text", "") for c in result.get("content") or [])[:200]
+        raise McpError(f"כלי החיפוש החזיר שגיאה: {msg}")
+    out = []
+    for r in _results(result)[:MAX_RESULTS]:
+        if urlparse(r["url"]).scheme in ("http", "https"):  # never pass javascript: or data: links to the UI
+            r["content"] = re.sub(r"\s+", " ", r["content"]).strip()[:MAX_CONTENT]
+            out.append(r)
+    return out
+
+
 def search(query: str) -> dict:
     """Run one web search through the MCP server. Returns results plus the protocol log."""
     if not settings.web_search_enabled:
@@ -184,18 +204,16 @@ def search(query: str) -> dict:
         try:
             init = s.open()
             tool = _tool_schema(s)
-            args = _arguments(tool, query)
-            result = s.request("tools/call", {"name": settings.web_mcp_tool, "arguments": args})
+            args = _arguments(tool, query, PREFERRED_DOMAINS)
+            results = _call(s, args)
+            if "include_domains" in args and len(results) < MIN_PREFERRED:
+                # Too little on the real-estate sites: one open search, and keep what the first one found.
+                args = _arguments(tool, query)
+                seen = {r["url"] for r in results}
+                results += [r for r in _call(s, args) if r["url"] not in seen]
         finally:
             s.close()
-    if result.get("isError"):
-        msg = " ".join(c.get("text", "") for c in result.get("content") or [])[:200]
-        raise McpError(f"כלי החיפוש החזיר שגיאה: {msg}")
-    results = []
-    for r in _results(result)[:MAX_RESULTS]:
-        if urlparse(r["url"]).scheme in ("http", "https"):  # never pass javascript: or data: links to the UI
-            r["content"] = re.sub(r"\s+", " ", r["content"]).strip()[:MAX_CONTENT]
-            results.append(r)
+    results = results[:MAX_RESULTS]
     server = init.get("serverInfo") or {}
     return {"results": results, "arguments": args, "protocol": s.log,
             "server": {"host": server_host(), "name": server.get("name"), "version": server.get("version"),

@@ -142,6 +142,19 @@ def test_web_toggle_answers_from_the_web_with_url_citation(client, web):
     assert on["trace"]["citation_check"]["dropped"] == []
 
 
+def test_not_found_with_web_on_falls_back_to_a_web_search(client, web):
+    web()
+    q = "כמה עולה לשכור דירת 3 חדרים בחרוזים ברמת גן?"   # no market words: the mock does not search the web by itself
+    res = ask(client, q, web=True)
+    assert res["trace"].get("web_fallback") is True
+    forced = [s for s in res["trace"]["steps"] if s["type"] == "llm" and s["tool_choice"] == "web_search"]
+    assert len(forced) == 1
+    assert any(s.get("name") == "web_search" for s in res["trace"]["steps"])
+    assert res["found_in_sources"] and "6,900" in res["answer"]
+    off = ask(client, q)
+    assert "web_fallback" not in off["trace"] and not off["found_in_sources"]
+
+
 def test_web_citation_to_an_unfetched_url_is_dropped():
     from app.agent import _check_citations
     ctx = {"retrieved": set(), "used_deals": False, "used_cpi": False, "field_docs": set(),

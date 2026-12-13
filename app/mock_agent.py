@@ -339,13 +339,17 @@ def _answer(text, cites, found, confidence) -> dict:
 
 
 def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
-    question = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+    question = next(m["content"] for m in messages if m["role"] == "user")  # the user's question, not a later nudge
     system = next((m["content"] for m in messages if m["role"] == "system"), "")
     scoped = "הקשר:" in system  # the agent adds a scope note when a folder/document is selected
     tool_msgs = [m["content"] for m in messages if m["role"] == "tool"]
     input_tokens = count_tokens(json.dumps(messages, ensure_ascii=False)) + (
         count_tokens(json.dumps(tools, ensure_ascii=False)) if tools else 0
     )
+
+    if tools and [t["function"]["name"] for t in tools] == ["web_search"]:
+        calls = [{"id": "call_7", "name": "web_search", "arguments": json.dumps({"query": question}, ensure_ascii=False)}]
+        return {"content": None, "tool_calls": calls, "usage": {"input": input_tokens, "output": 20}, "estimated": True}
 
     if tools and not tool_msgs:
         calls = [{"id": "call_1", "name": "search_documents", "arguments": json.dumps({"query": question}, ensure_ascii=False)}]

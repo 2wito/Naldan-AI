@@ -24,7 +24,7 @@ RESULTS = [
 ]
 
 
-def make_server(results=RESULTS, text_format=False, status=200):
+def make_server(results=RESULTS, text_format=False, status=200, tool=SEARCH_TOOL):
     seen = []
 
     def sse(obj):
@@ -46,12 +46,13 @@ def make_server(results=RESULTS, text_format=False, status=200):
         if body["method"] == "notifications/initialized":
             return httpx.Response(202)
         if body["method"] == "tools/list":
-            return httpx.Response(200, json={"jsonrpc": "2.0", "id": rid, "result": {"tools": [SEARCH_TOOL]}})
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": rid, "result": {"tools": [tool]}})
         if body["method"] == "tools/call":
+            results_now = results(body["params"]["arguments"]) if callable(results) else results
             if text_format:
-                text = "\n\n".join(f"Title: {r['title']}\nURL: {r['url']}\nContent: {r['content']}" for r in results)
+                text = "\n\n".join(f"Title: {r['title']}\nURL: {r['url']}\nContent: {r['content']}" for r in results_now)
             else:
-                text = json.dumps({"query": body["params"]["arguments"]["query"], "results": results}, ensure_ascii=False)
+                text = json.dumps({"query": body["params"]["arguments"]["query"], "results": results_now}, ensure_ascii=False)
             res = {"content": [{"type": "text", "text": text}], "isError": False}
             return httpx.Response(200, text=sse({"jsonrpc": "2.0", "id": rid, "result": res}),
                                   headers={"content-type": "text/event-stream"})
@@ -138,3 +139,39 @@ def test_numbers_check_flags_numbers_not_in_results():
     assert _numbers_check('בערך 6,900 ש"ח, ולמטר 45,806', ev) == {"found": ["6,900", "45,806"], "missing": []}
     assert _numbers_check('בערך 7,100 ש"ח', ev) == {"found": [], "missing": ["7,100"]}
     assert _numbers_check("3 חדרים, נכון ל-2026", ev) == {"found": [], "missing": []}   # years are not prices
+
+
+DOMAIN_TOOL = {"name": "tavily_search", "inputSchema": {"type": "object", "properties": {
+    "query": {"type": "string"}, "include_domains": {"type": "array", "items": {"type": "string"}}}}}
+MADLAN = {"url": "https://www.madlan.co.il/area-info/holon", "title": "חולון", "content": "שכירות ממוצעת בחולון: 6,100 ש\"ח"}
+
+
+def test_real_estate_sites_first_then_an_open_search(web):
+    seen = web(tool=DOMAIN_TOOL, results=lambda a: [MADLAN] if "include_domains" in a else RESULTS[:1] + [MADLAN])
+    res = mcp_web.search("שכירות ממוצעת חולון")
+    calls = [p["arguments"] for m, _, p in [s for s in seen if s[0] != "DELETE"] if m == "tools/call"]
+    assert calls[0]["include_domains"] == mcp_web.PREFERRED_DOMAINS
+    assert "include_domains" not in calls[1]           # only one hit on the real-estate sites: open search too
+    assert [r["url"] for r in res["results"]] == [MADLAN["url"], RESULTS[0]["url"]]   # no duplicates, sites first
+
+
+def test_enough_real_estate_results_means_one_call(web):
+    two = [MADLAN, {**MADLAN, "url": "https://www.yad2.co.il/x"}]
+    seen = web(tool=DOMAIN_TOOL, results=two)
+    mcp_web.search("שכירות ממוצעת חולון")
+    assert sum(1 for s in seen if s[0] == "tools/call") == 1
+
+
+def test_tool_without_include_domains_gets_none(web):
+    seen = web()
+    mcp_web.search("x")
+    call = next(p for m, _, p in [s for s in seen if s[0] != "DELETE"] if m == "tools/call")
+    assert "include_domains" not in call["arguments"]
+
+
+def test_deals_for_a_city_outside_the_table_say_so_instead_of_guessing():
+    from app.agent import CITIES, _found_something, tool_query_deals
+    ctx = {}
+    out, detail = tool_query_deals({"city": "חולון", "rooms": None, "year_from": None, "year_to": None}, ctx)
+    assert detail["result"]["count"] == 0 and not _found_something(detail)
+    assert all(c in out for c in CITIES) and "חולון" in out
