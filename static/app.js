@@ -303,6 +303,12 @@ function renderAnswer(res) {
   else tags.push(`<span class="tag">${CONF[res.confidence] || res.confidence}</span>`);
   if (!res.trace.defenses) tags.push(`<span class="tag danger">הגנות כבויות</span>`);
   if (res.trace.web_search) tags.push(`<span class="tag">חיפוש באינטרנט פעיל</span>`);
+  if (res.citations.some((c) => c.doc_id === "web")) {
+    tags.push(`<span class="tag warn">מידע מהאינטרנט: לא נתון רשמי, ומשתנה</span>`);
+    const wn = (res.trace.citation_check || {}).web_numbers;
+    if (wn && wn.missing.length) tags.push(`<span class="tag danger" title="המספרים האלה לא נמצאו בתוצאות החיפוש">מספרים שלא נמצאו במקורות: ${esc(wn.missing.join(", "))}</span>`);
+    else if (wn && wn.found.length) tags.push(`<span class="tag good" title="${esc(wn.found.join(", "))}">כל המספרים נמצאו בתוצאות</span>`);
+  }
   const div = addMsg(`bot ${cls}`, `<div>${esc(res.answer)}</div><div class="meta">${cites}${tags.join("")}</div>`);
   $$(".cite", div).forEach((b) => b.addEventListener("click", () =>
     b.dataset.section === "fields" ? openFieldsCitation(b.dataset.doc, b.dataset.quote) : openChunk(b.dataset.doc, b.dataset.section)));

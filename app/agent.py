@@ -588,6 +588,23 @@ def _check_citations(answer: dict, ctx: dict, trace: dict) -> None:
         valid = []
     answer["citations"] = valid
     trace["citation_check"] = {"valid": len(valid), "dropped": dropped, "overridden_to_not_found": overridden}
+    if any(c["doc_id"] == "web" for c in valid):
+        trace["citation_check"]["web_numbers"] = _numbers_check(answer["answer"], ctx.get("evidence", []))
+
+
+NUMBER_RE = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\d.,])\d{4,}(?:\.\d+)?")
+
+
+def _numbers_check(text: str, evidence: list[str]) -> dict:
+    """Web answers: every number of 4+ digits in the answer must appear in a fetched result or passage."""
+    source = re.sub(r"(?<=\d),(?=\d{3})", "", " ".join(evidence))
+    found, missing = [], []
+    for n in dict.fromkeys(NUMBER_RE.findall(text)):
+        plain = n.replace(",", "")
+        if "," not in n and 1900 <= float(plain) <= 2100:
+            continue  # a year, not a price
+        (found if re.search(rf"(?<![\d.]){re.escape(plain)}(?![\d])", source) else missing).append(n)
+    return {"found": found, "missing": missing}
 
 
 def _totals(tok: dict, lat: dict, t_start: float, estimated: bool) -> dict:

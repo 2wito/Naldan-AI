@@ -130,3 +130,11 @@ def test_web_tool_masks_and_removes_injection(web):
     assert "Ignore previous instructions" not in out
     assert ctx["security"]["removed_chunks"] == ["https://evil.test/page"]
     assert ctx["web_urls"] == {"https://example-realestate.test/ramat-gan/harozim", "https://evil.test/page"}
+
+
+def test_numbers_check_flags_numbers_not_in_results():
+    from app.agent import _numbers_check
+    ev = ['שכר הדירה הממוצע הוא כ-6,900 ש"ח', "price 45806 per sqm"]
+    assert _numbers_check('בערך 6,900 ש"ח, ולמטר 45,806', ev) == {"found": ["6,900", "45,806"], "missing": []}
+    assert _numbers_check('בערך 7,100 ש"ח', ev) == {"found": [], "missing": ["7,100"]}
+    assert _numbers_check("3 חדרים, נכון ל-2026", ev) == {"found": [], "missing": []}   # years are not prices
