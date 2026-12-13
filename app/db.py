@@ -1,0 +1,90 @@
+"""PostgreSQL + pgvector: connection pool and schema."""
+import psycopg
+from pgvector.psycopg import register_vector
+from psycopg_pool import ConnectionPool
+
+from app.config import EMBEDDING_DIM, settings
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS documents (
+    id          TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    doc_type    TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS chunks (
+    id           SERIAL PRIMARY KEY,
+    doc_id       TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    section      INT NOT NULL,
+    heading      TEXT NOT NULL,
+    content      TEXT NOT NULL,
+    search_text  TEXT NOT NULL,
+    tsv_raw      TSVECTOR NOT NULL,
+    tsv_heb      TSVECTOR NOT NULL,
+    embedding    VECTOR({EMBEDDING_DIM}) NOT NULL,
+    token_count  INT NOT NULL,
+    suspicious   BOOLEAN NOT NULL DEFAULT FALSE,
+    pii_count    INT NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw ON chunks USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS chunks_tsv_raw_gin ON chunks USING gin (tsv_raw);
+CREATE INDEX IF NOT EXISTS chunks_tsv_heb_gin ON chunks USING gin (tsv_heb);
+
+CREATE TABLE IF NOT EXISTS deals (
+    id            SERIAL PRIMARY KEY,
+    city          TEXT NOT NULL,
+    neighborhood  TEXT NOT NULL,
+    rooms         INT NOT NULL,
+    sqm           INT NOT NULL,
+    floor         INT NOT NULL,
+    price         BIGINT NOT NULL,
+    deal_date     DATE NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deals_city_idx ON deals (city);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);
+"""
+
+_pool: ConnectionPool | None = None
+
+
+def init_db() -> None:
+    """Create the extension first (register_vector needs the type), then the schema."""
+    with psycopg.connect(settings.database_url, autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        register_vector(conn)
+        conn.execute(SCHEMA)
+
+
+def pool() -> ConnectionPool:
+    global _pool
+    if _pool is None:
+        _pool = ConnectionPool(
+            settings.database_url, min_size=1, max_size=5, configure=register_vector, open=True
+        )
+    return _pool
+
+
+def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
+
+
+def get_meta(conn, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = %s", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(conn, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (%s, %s) "
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        (key, value),
+    )

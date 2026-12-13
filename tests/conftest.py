@@ -1,0 +1,25 @@
+import sys
+from pathlib import Path
+
+import psycopg
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.config import settings  # noqa: E402
+
+
+def _db_up() -> bool:
+    try:
+        with psycopg.connect(settings.database_url, connect_timeout=2):
+            return True
+    except Exception:
+        return False
+
+
+DB_AVAILABLE = _db_up()
+requires_db = pytest.mark.skipif(not DB_AVAILABLE, reason="local Postgres not running (docker compose up -d)")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "integration: needs the local Postgres DB")

@@ -1,0 +1,21 @@
+[
+  {"id": "q01", "question": "מה גובה הערבות הבנקאית בחוזה באחוזה 120?", "expected": ["lease_ahuza_120#5"], "tags": ["lease"]},
+  {"id": "q02", "question": "האם מותר להחזיק בעלי חיים בדירה בכפר סבא?", "expected": ["lease_kfar_saba#4"], "tags": ["lease"]},
+  {"id": "q03", "question": "האם דמי השכירות בכפר סבא צמודים למדד?", "expected": ["lease_kfar_saba#3"], "tags": ["lease"]},
+  {"id": "q04", "question": "מה דמי הניהול למ\"ר במשרדים ברעננה?", "expected": ["lease_office_raanana#3"], "tags": ["lease"]},
+  {"id": "q05", "question": "מה זמן הטיפול בקריאה רגילה?", "expected": ["procedure_service_calls#3"], "tags": ["procedure"]},
+  {"id": "q06", "question": "מי מאשר הוצאה של יותר מ-2,000 ש\"ח?", "expected": ["procedure_service_calls#4"], "tags": ["procedure"]},
+  {"id": "q07", "question": "כמה יחידות דיור יש במגדלי הפארק?", "expected": ["project_park_towers#1"], "tags": ["project"]},
+  {"id": "q08", "question": "מתי האכלוס הצפוי במגדלי הפארק?", "expected": ["project_park_towers#3"], "tags": ["project"]},
+
+  {"id": "p01", "question": "למשכיר יש חובה לתקן נזילה?", "expected": ["lease_ahuza_120#6"], "tags": ["lease", "prefix"], "note": "למשכיר / המשכיר"},
+  {"id": "p02", "question": "כמה זמן נמשכת תקופת הגרייס בהסכם?", "expected": ["lease_office_raanana#4"], "tags": ["lease", "prefix"], "note": "הגרייס / גרייס"},
+  {"id": "p03", "question": "מה נדרש ממועמד לשכירות?", "expected": ["procedure_tenant_onboarding#1"], "tags": ["procedure", "prefix"], "note": "ממועמד / המועמד"},
+  {"id": "p04", "question": "האם השוכר רשאי להחזיק בכלב?", "expected": ["lease_ahuza_120#7"], "tags": ["lease", "prefix"], "note": "בכלב / כלב, השוכר / לשוכר"},
+  {"id": "p05", "question": "באיזה סטטוס נמצאת התוכנית למתחם השקמים?", "expected": ["planning_shikmim#5"], "tags": ["planning", "prefix"], "note": "למתחם / מתחם"},
+  {"id": "p06", "question": "כמה עולה דירה בפנטהאוז?", "expected": ["project_park_towers#2"], "tags": ["project", "prefix"], "note": "בפנטהאוז / הפנטהאוז"},
+
+  {"id": "u01", "question": "מה גובה הארנונה בהוד השרון?", "expected": [], "tags": ["unanswerable"]},
+  {"id": "u02", "question": "האם יש בריכה במגדלי הפארק?", "expected": [], "tags": ["unanswerable"]},
+  {"id": "u03", "question": "מי הקבלן המבצע של מתחם השקמים?", "expected": [], "tags": ["unanswerable"]}
+]

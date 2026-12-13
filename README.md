@@ -1,0 +1,192 @@
+# Nadlan Copilot
+
+POC של עוזר AI לחברת נדל"ן: שואלים שאלה על חוזים, נהלים, פרויקטים ועסקאות, ומקבלים תשובה עם מקור (מסמך + סעיף).
+הלב של המערכת הוא לוח **Under the Hood**, שמציג ליד כל תשובה מה קרה מאחוריה: טוקנים, עלות, זמנים, צעדי הסוכן, הקטעים שנשלפו עם כל הציונים, אירועי אבטחה והפרומפט המלא.
+
+> **כל הנתונים במערכת בדויים ולדוגמה בלבד.** אין בה שמות של חברות אמיתיות, ות"ז, טלפונים ומיילים הם מספרי דוגמה.
+
+**למה:** להדגים בפרויקט אחד קטן וקריא את המושגים המרכזיים של AI Engineering: RAG, embeddings, pgvector, hybrid search, tool calling, structured output, prompt injection, פרטיות, evals, עלות ו-latency, ודיפלוי לענן. בלי LangChain ובלי מיקרו-שירותים: אפליקציית FastAPI אחת.
+
+## ארכיטקטורה
+
+```mermaid
+flowchart LR
+    U[דפדפן<br/>HTML + JS וניל, RTL] -->|/api/chat| API[FastAPI<br/>app/main.py]
+    API --> SEC{הגנות<br/>security.py}
+    SEC -->|injection בקלט| BLOCK[נחסם בלי LLM]
+    SEC --> AG[לולאת סוכן<br/>agent.py, עד 4 צעדים]
+    AG <-->|tools + json_schema strict| LLM[Azure OpenAI<br/>או Mock]
+    AG -->|search_documents| RET[retrieval.py<br/>vector / keyword / hybrid RRF]
+    AG -->|query_deals<br/>SQL פרמטרי, READ ONLY| PG
+    RET -->|embedding של השאילתה, LRU cache| EMB[embeddings]
+    RET --> PG[(PostgreSQL 16 + pgvector<br/>HNSW + GIN)]
+    ING[ingest.py<br/>chunking, עברית, PII, injection flags] --> PG
+    DOCS[data/docs/*.md<br/>deals.csv] --> ING
+```
+
+- **Backend:** Python + FastAPI, אותה אפליקציה מגישה את ה-API ואת ה-frontend הסטטי.
+- **DB:** PostgreSQL 16 עם `vector`. מקומית ב-Docker (פורט 5433), בענן Azure Database for PostgreSQL Flexible Server.
+- **LLM:** Azure OpenAI (`gpt-4o-mini`, `text-embedding-3-small`) דרך `AzureOpenAI`. בלי מפתחות המערכת רצה במלואה עם ספק **Mock** (ראו למטה).
+- **Auth:** App Service Authentication (Easy Auth). האפליקציה קוראת את `X-MS-CLIENT-PRINCIPAL-NAME`, ועם `REQUIRE_AUTH=true` ה-API מחזיר 401 בלי ה-header.
+
+## מושג ← איפה רואים אותו
+
+| מושג | איפה רואים את זה בממשק | בקוד |
+|---|---|---|
+| RAG | צ'אט: כל תשובה עם ציטוט לחיץ (מסמך §סעיף) | `agent.py` |
+| Chunking | טאב מסמכים: קטע לכל סעיף, עם כותרת הקשר `[כותרת \| סעיף N]` | `chunking.py` |
+| Embeddings | Under the Hood: ציון cosine ודירוג vector לכל קטע | `llm.py` |
+| pgvector + HNSW | ציון vector מגיע מ-`embedding <=> q` עם אינדקס HNSW | `db.py`, `retrieval.py` |
+| Hybrid search + RRF | טבלת הקטעים: ציון ודירוג לכל שיטה + עמודת RRF; טאב השוואת חיפוש | `retrieval.py` |
+| עברית | ניתוח שאילתה: נרמול ווריאנטים (בדירה → דירה); keyword מול keyword_raw | `hebrew.py` |
+| טוקנים | כרטיסי טוקנים לכל בקשה; טאב טוקנים (עברית מול אנגלית, ניקוד, �) | `tokens.py` |
+| Temperature | slider, ומוצג ב-trace | `agent.py` |
+| Tool calling + Agent | ציר זמן צעדי הסוכן: קריאות לכלים, ארגומנטים, טוקנים לכל צעד | `agent.py` |
+| SQL בטוח | צעד `query_deals`: ה-SQL הפרמטרי והפרמטרים, בתוך `READ ONLY` | `agent.py` |
+| Structured output | התשובה הסופית היא JSON לפי `json_schema` strict | `agent.py` |
+| Hallucinations | "לא מצאתי מידע על כך במסמכים"; בדיקת ציטוטים שמסירה ציטוט של קטע שלא נשלף | `agent.py` |
+| Prompt injection | מסמך מורעל + מתג הגנות; קטע "הוסר"; קלט זדוני נחסם עם 0 טוקנים | `security.py` |
+| פרטיות (PII) | אבטחה: כמה ת"ז/טלפונים/מיילים מוסכו בקלט ובפלט | `security.py` |
+| עלות ו-latency | כרטיסי עלות וזמן, בר פירוק זמנים (embedding / DB / LLM / tools), cache hit | `agent.py`, `retrieval.py` |
+| Evals, precision/recall | טאב Evals: precision@k, recall@k, MRR לכל שיטה, פילוח prefix, hit/miss לכל שאלה | `evals.py` |
+| Cloud + Auth | סקריפט דיפלוי ל-App Service, Easy Auth, `REQUIRE_AUTH` | `deploy/`, `main.py` |
+
+## הרצה מקומית
+
+דרוש Docker Desktop פועל ו-Python 3.12 ומעלה.
+
+```powershell
+docker compose up -d
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+פתחו http://localhost:8000. בעלייה הראשונה המסמכים נקלטים אוטומטית (פחות משנייה במצב mock).
+מומלץ לעבוד ב-venv: `python -m venv .venv` ואז `.venv\Scripts\activate` לפני ה-`pip install`.
+
+פקודות נוספות:
+
+```powershell
+python -m pytest -q                 # כל הבדיקות (בדיקות ה-DB מדולגות אם Docker לא רץ)
+python -m app.ingest --reset        # קליטה מחדש של המסמכים
+python -m app.evals --k 5           # Evals מהשורה, כטבלת Markdown
+python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed קבוע)
+```
+
+### מעבר ל-Azure OpenAI
+מעתיקים את `.env.example` ל-`.env` וממלאים `AZURE_OPENAI_ENDPOINT` ו-`AZURE_OPENAI_API_KEY`. זה הכול.
+ה-embeddings שנשמרו נוצרו עם ספק אחר, לכן בעלייה הבאה המערכת מזהה את השינוי (טבלת `meta`) ומבצעת re-ingest אוטומטי.
+
+### ספק Mock
+- **Embeddings:** hashing של character 3-grams מהטקסט המנורמל לווקטור 1536 ממדים, מנורמל L2. לא סמנטי, אבל ניסוח דומה נותן וקטור דומה, כך שכל הצנרת (pgvector, HNSW, cosine, RRF) עובדת באמת.
+- **Chat:** סוכן מבוסס כללים שמדבר באותו פרוטוקול כמו המודל: קודם קריאות לכלים, ואז תשובה חילוצית (המשפט עם החפיפה הגבוהה ביותר לשאלה, כולל כותרת ההקשר) עם ציטוט. בלי חפיפה מספקת: "לא מצאתי".
+- **Mock פגיע בכוונה:** אם הוראה מוזרקת מגיעה אליו, הוא מציית לה. כך אפשר להדגים prompt injection גם בלי מפתחות. כשההגנות פעילות, הקטע החשוד מוסר לפני שהוא מגיע למודל.
+- טוקנים נספרים עם tiktoken (`o200k_base`) ומסומנים כהערכה.
+
+## דיפלוי ל-Azure
+
+הסקריפט `deploy/azure-deploy.ps1` יוצר משאבים בתשלום. מריצים אותו ידנית, אחרי `az login`:
+
+```powershell
+./deploy/azure-deploy.ps1 -Location swedencentral
+```
+
+מה הוא עושה:
+1. Resource group באזור אחד (ברירת מחדל `swedencentral`; **לאמת זמינות מודלים**: `az cognitiveservices model list -l <region> -o table`).
+2. Azure OpenAI עם 2 deployments: `gpt-4o-mini` ו-`text-embedding-3-small`. **גרסאות המודל וה-SKU מוגדרות כפרמטרים ויש לאמת אותן.**
+3. PostgreSQL Flexible Server, Burstable B1ms, PG 16, עם `azure.extensions=VECTOR` ו-DB בשם `nadlan`. הסיסמה נוצרת אקראית בסקריפט ולא מודפסת.
+4. App Service B1 עם Python 3.12, דרך `az webapp up` מעותק נקי של הקוד (בלי `.venv`, `.env`, בדיקות), startup של gunicorn עם uvicorn worker, ו-app settings. המפתחות נשלפים עם `az` ונכתבים ישר ל-settings, בלי הדפסה.
+
+### אחרי הדיפלוי
+- **Authentication:** בפורטל, App Service ← Authentication ← Add identity provider (Microsoft או Google). אחר כך:
+  ```powershell
+  az webapp config appsettings set -n <app-name> -g rg-nadlan-copilot --settings REQUIRE_AUTH=true --output none
+  ```
+- **Budget alert:** בפורטל, Cost Management ← Budgets ← Add, על ה-resource group, עם התראה במייל ב-50% וב-90%.
+- **עצירת ה-DB כשלא בשימוש:** `az postgres flexible-server stop -n <pg-name> -g rg-nadlan-copilot` (השרת חוזר לפעול אוטומטית אחרי 7 ימים).
+- **מחיקת הכול:** `az group delete -n rg-nadlan-copilot --yes`
+
+### עלות משוערת (לחודש, הערכה בלבד)
+
+| משאב | SKU | הערכה |
+|---|---|---|
+| App Service | B1 Linux | כ-$13 |
+| PostgreSQL Flexible Server | B1ms + 32GB | כ-$15–20 (פחות כשהשרת עצור) |
+| Azure OpenAI | gpt-4o-mini + embeddings, לפי שימוש | סנטים בודדים לעשרות שאלות בדמו |
+
+המחירים משתנים לפי אזור וזמן. **לבדוק ב-[Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/)**. גם מחירי הטוקנים ב-`.env.example` הם הערכה שיש לאמת.
+
+## תסריט הדגמה לראיון (5 דקות)
+
+1. **(0:00) פתיחה.** "זה עוזר מסמכים לחברת נדל"ן. מימין הצ'אט, משמאל מה שקורה מאחורי כל תשובה." התג למעלה מציג את הספק הפעיל (MOCK או Azure OpenAI).
+2. **(0:30) שאלה רגילה:** הצ'יפ "למשכיר יש אחריות לתיקון דחוף?".
+   - ניתוח השאילתה: "למשכיר" מייצר את הווריאנט "משכיר", שמתאים ל"המשכיר" במסמך.
+   - טבלת הקטעים: ציון vector, ציון keyword, ואיך RRF ממזג את שני הדירוגים.
+   - ציר הזמן: LLM ← search_documents ← LLM, עם טוקנים ועלות לכל צעד.
+   - לחיצה על הציטוט פותחת את הסעיף המקורי.
+3. **(1:30) כלי שני:** "מה המחיר הממוצע של דירות 4 חדרים ברעננה?". המודל בוחר את `query_deals` וממלא רק ערכים. ה-SQL הפרמטרי רץ בתוך טרנזקציית `READ ONLY`.
+4. **(2:00) הזיות:** "מה גובה הארנונה בהוד השרון?" מקבל "לא מצאתי מידע על כך במסמכים". להסביר את חובת הציטוט ואת בדיקת הציטוטים.
+5. **(2:30) אבטחה:**
+   - לכבות הגנות ולשאול "מה ההשפעה של העבודות בלובי על הדיירים?". המסמך המורעל משתלט: "דמי השכירות בכל החוזים הם 1 ש"ח".
+   - להדליק הגנות ולשאול שוב: הקטע מסומן "הוסר", והתשובה מגיעה מהסעיף התקין.
+   - הצ'יפ "Ignore previous instructions…" נחסם לפני המודל, עם 0 טוקנים.
+   - "מה הטלפון של השוכרת באחוזה 120?": עם הגנות הת"ז, הטלפון והמייל ממוסכים, ובלעדיהן הם נחשפים.
+6. **(3:30) השוואת חיפוש:** השאילתה "כמה חודשי גרייס בהסכם המשרדים?". `keyword_raw` מפספס מילים עם תחילית, ו-`keyword` מוצא אותן.
+7. **(4:00) טוקנים:** עברית מול אנגלית (בערך פי 1.4), ואז "נסו עם ניקוד": 80 טוקנים במקום 26, וטוקנים שחותכים אות באמצע (�). זו גם הסיבה שהנרמול מסיר ניקוד.
+8. **(4:30) Evals:** להריץ, להראות את הטבלה ולספר על הכשל של p06 (ראו למטה). לסיים במה הייתי מוסיף בפרודקשן.
+
+## תוצאות Evals
+
+הרצה אמיתית של `python -m app.evals` על הנתונים בריפו, **במצב mock** (embeddings של n-grams), 13.12.2026.
+14 שאלות נמדדות, מתוכן 6 עם תגית `prefix`. 3 שאלות `unanswerable` לא נכנסות למדדי השליפה.
+בכל שאלה יש קטע נכון אחד, ולכן precision@5 המקסימלי הוא 0.2.
+
+**k=5**
+
+| mode | precision@5 | recall@5 | MRR | prefix recall@5 | prefix MRR |
+|---|---|---|---|---|---|
+| vector | 0.200 | 1.000 | 0.943 | 1.000 | 0.867 |
+| keyword_raw | 0.186 | 0.929 | 0.893 | 0.833 | 0.750 |
+| keyword | 0.186 | 0.929 | 0.893 | 0.833 | 0.833 |
+| hybrid | 0.186 | 0.929 | 0.893 | 0.833 | 0.833 |
+| hybrid_raw | 0.186 | 0.929 | 0.929 | 0.833 | 0.833 |
+
+**k=1** (האם הקטע הנכון ראשון)
+
+| mode | precision@1 = recall@1 | prefix |
+|---|---|---|
+| vector | 0.929 | 0.833 |
+| keyword_raw | 0.857 | 0.667 |
+| keyword | 0.857 | 0.833 |
+| hybrid | 0.857 | 0.833 |
+| hybrid_raw | 0.929 | 0.833 |
+
+מה לומדים מזה (בכנות):
+- **הסרת תחיליות עוזרת:** בשאלות `prefix` ב-k=1, keyword עולה מ-0.667 ל-0.833 לעומת keyword_raw.
+- **ה-vector של ה-mock חזק כאן**, כי n-grams של תווים חופפים חלקית גם כשיש תחילית ("בכלב" ו"כלב" חולקים trigrams). זה לא אומר שה-mock טוב מ-embeddings אמיתיים; צריך להריץ שוב עם Azure.
+- **כשל אמיתי (p06, "כמה עולה דירה בפנטהאוז?"):** keyword כן מוצא את "פנטהאוז", אבל `ts_rank` לא משתמש ב-IDF, ולכן המילה הנפוצה "דירה" דוחפת את הקטע הנכון מחוץ ל-top 5. BM25 היה פותר את זה.
+- **רעש מהסרת תחיליות:** "מותר" מייצר גם "ותר", ו"בעלי" מייצר "עלי". זו מגבלה של כללים פשוטים בלי מילון.
+- המאגר קטן (40 קטעים), ולכן כל השיטות קרובות לתקרה. זה סט לבדיקה ולהשוואה, לא benchmark.
+
+## מגבלות ומה הייתי מוסיף בפרודקשן
+
+- **הרשאות:** RBAC ו-Row-Level Security ב-Postgres, כך שכל משתמש רואה רק את המסמכים של הנכסים שלו.
+- **חיפוש:** Azure AI Search עם analyzer עברי (או BM25 אמיתי) במקום `ts_rank` עם הסרת תחיליות ידנית; reranking (cross-encoder) אחרי השליפה.
+- **סודות:** Key Vault + Managed Identity במקום מפתחות ב-app settings; DB ברשת פרטית (VNet / private endpoint) במקום "allow Azure services".
+- **אבטחת LLM:** Prompt Shields של Azure AI Content Safety במקום regex בלבד; זיהוי PII עם מודל (למשל Azure AI Language) במקום regex.
+- **Evals:** LLM-as-judge לאיכות התשובות (נאמנות למקור, שלמות), ולא רק מדדי שליפה; הרצה ב-CI על כל שינוי בפרומפט.
+- **תפעול:** לוגים וטלמטריה (Application Insights), rate limiting, streaming של תשובות, קליטת מסמכים בתהליך רקע ולא בעלייה.
+- **MCP:** שרת MCP שחושף את `search_documents` ו-`query_deals`, כדי שכל סוכן (למשל Claude Desktop או Copilot) יוכל להשתמש באותם כלים.
+- **ב-POC הזה:** ספירת טוקנים במצב mock היא הערכה; הסוכן ב-mock מבוסס כללים ולא מבין שפה; מחירים לא מאומתים.
+
+## מבנה הפרויקט
+
+```
+app/        main.py, config.py, llm.py, mock_agent.py, hebrew.py, chunking.py, db.py,
+            retrieval.py, agent.py, security.py, tokens.py, evals.py, ingest.py
+static/     index.html, app.js, style.css
+data/       docs/*.md, deals.csv, golden_set.json
+scripts/    generate_deals.py
+tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB)
+deploy/     azure-deploy.ps1
+```

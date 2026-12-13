@@ -1,0 +1,20 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: nadlan-db
+    environment:
+      POSTGRES_USER: nadlan
+      POSTGRES_PASSWORD: nadlan_local_only
+      POSTGRES_DB: nadlan
+    ports:
+      - "5433:5432"
+    volumes:
+      - nadlan_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nadlan -d nadlan"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  nadlan_pgdata:
