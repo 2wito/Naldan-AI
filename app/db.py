@@ -48,6 +48,29 @@ CREATE TABLE IF NOT EXISTS meta (
     key    TEXT PRIMARY KEY,
     value  TEXT NOT NULL
 );
+
+-- Folders. "demo" holds the built-in sample documents.
+CREATE TABLE IF NOT EXISTS collections (
+    name        TEXT PRIMARY KEY,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO collections (name) VALUES ('demo') ON CONFLICT DO NOTHING;
+
+-- Upload support, added in place (IF NOT EXISTS) so existing databases keep their data.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS collection TEXT NOT NULL DEFAULT 'demo';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS source     TEXT NOT NULL DEFAULT 'seed';  -- seed | upload
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS filename   TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS language   TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS summary    TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS tags       TEXT[] NOT NULL DEFAULT '{{}}';
+-- Extracted fields + the quote that backs each one + whether the quote was found in the text.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS fields     JSONB NOT NULL DEFAULT '{{}}';
+-- Full text of uploads, so they can be re-chunked/re-embedded if the embedding model changes.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS raw_text   TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS sha256     TEXT;
+-- How the upload was processed (parser, chunking, tokens, cost): shown in the UI.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS processing JSONB;
+CREATE INDEX IF NOT EXISTS documents_collection_idx ON documents (collection);
 """
 
 _pool: ConnectionPool | None = None

@@ -1,0 +1,145 @@
+"""Text extraction from uploaded files: PDF, DOCX, TXT/MD.
+
+Returns plain text plus notes about what was done, shown in the UI.
+Scanned PDFs (images only) are rejected: they need OCR, which is out of scope here.
+"""
+import io
+import re
+import zipfile
+from dataclasses import dataclass, field
+from xml.etree import ElementTree
+
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+MAX_PAGES = 60
+MIN_CHARS_PER_PAGE = 40  # below this a PDF is probably scanned images
+
+HEB_RE = re.compile(r"[א-ת]")
+LATIN_RE = re.compile(r"[A-Za-z]")
+# Very common Hebrew words: if their reversed forms dominate a line, the PDF
+# stored the line in visual (right-to-left drawn) order.
+COMMON_HE = {"של", "את", "על", "עם", "או", "כי", "לא", "זה", "הוא", "היא", "כל", "יש", "אם", "גם",
+             "השוכר", "המשכיר", "הדירה", "החוזה", "שכירות", "תאריך", "סעיף"}
+REVERSED_HE = {w[::-1] for w in COMMON_HE}
+NON_HEB_RUN_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/$%\-]*")
+
+
+class ParseError(ValueError):
+    """Shown to the user as is (Hebrew message)."""
+
+
+@dataclass
+class ParsedFile:
+    text: str
+    kind: str
+    pages: int | None = None
+    notes: list[str] = field(default_factory=list)
+
+
+def detect_language(text: str) -> str:
+    he, en = len(HEB_RE.findall(text)), len(LATIN_RE.findall(text))
+    if he + en == 0:
+        return "other"
+    share = he / (he + en)
+    return "he" if share > 0.7 else "en" if share < 0.3 else "mixed"
+
+
+def _fix_line_direction(line: str) -> tuple[str, bool]:
+    words = re.findall(r"[א-ת]+", line)
+    rev_hits = sum(w in REVERSED_HE for w in words)
+    fwd_hits = sum(w in COMMON_HE for w in words)
+    if rev_hits <= fwd_hits or rev_hits == 0:
+        return line, False
+    flipped = line[::-1]
+    # Numbers and Latin words were reversed too: put them back.
+    flipped = NON_HEB_RUN_RE.sub(lambda m: m.group(0)[::-1], flipped)
+    return flipped, True
+
+
+def fix_reversed_hebrew(text: str) -> tuple[str, int]:
+    lines, fixed = [], 0
+    for line in text.splitlines():
+        new, changed = _fix_line_direction(line)
+        lines.append(new)
+        fixed += changed
+    return "\n".join(lines), fixed
+
+
+def _clean(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    text = re.sub(r"[ \t ]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _parse_pdf(data: bytes) -> ParsedFile:
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise ParseError("הקובץ מוגן בסיסמה. צריך להעלות גרסה בלי הגנה.")
+        pages = len(reader.pages)
+        if pages > MAX_PAGES:
+            raise ParseError(f"יש בקובץ {pages} עמודים. המקסימום הוא {MAX_PAGES}.")
+        text = "\n\n".join((p.extract_text() or "") for p in reader.pages)
+    except PdfReadError as e:
+        raise ParseError(f"לא הצלחתי לקרוא את ה-PDF: {e}") from e
+    text = _clean(text)
+    if len(text) < MIN_CHARS_PER_PAGE * max(pages, 1):
+        raise ParseError("כמעט אין טקסט בקובץ. כנראה זה PDF סרוק (תמונה), וזה דורש OCR שלא נתמך כאן.")
+    notes = [f"PDF: {pages} עמודים"]
+    text, fixed = fix_reversed_hebrew(text)
+    if fixed:
+        notes.append(f"תוקן כיוון של {fixed} שורות בעברית שנשמרו הפוכות ב-PDF")
+    return ParsedFile(text, "pdf", pages, notes)
+
+
+W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _parse_docx(data: bytes) -> ParsedFile:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = z.read("word/document.xml")
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise ParseError("זה לא קובץ DOCX תקין.") from e
+    root = ElementTree.fromstring(xml)
+    paragraphs = []
+    for p in root.iter(f"{W_NS}p"):
+        parts = []
+        for node in p.iter():
+            if node.tag == f"{W_NS}t" and node.text:
+                parts.append(node.text)
+            elif node.tag == f"{W_NS}tab":
+                parts.append("\t")
+            elif node.tag in (f"{W_NS}br", f"{W_NS}cr"):
+                parts.append("\n")
+        paragraphs.append("".join(parts))
+    return ParsedFile(_clean("\n".join(paragraphs)), "docx", None, ["DOCX: טקסט מתוך הפסקאות"])
+
+
+def _parse_text(data: bytes) -> ParsedFile:
+    for enc in ("utf-8-sig", "cp1255", "latin-1"):  # cp1255 = old Windows Hebrew
+        try:
+            text = data.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    note = "טקסט" if enc == "utf-8-sig" else f"טקסט בקידוד {enc}"
+    return ParsedFile(_clean(text), "text", None, [note])
+
+
+def extract_text(filename: str, data: bytes) -> ParsedFile:
+    ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    if ext not in ALLOWED_EXTENSIONS:
+        raise ParseError(f"סוג קובץ לא נתמך ({ext or 'בלי סיומת'}). אפשר להעלות PDF, DOCX, TXT או MD.")
+    if ext == ".pdf":
+        parsed = _parse_pdf(data)
+    elif ext == ".docx":
+        parsed = _parse_docx(data)
+    else:
+        parsed = _parse_text(data)
+    if len(parsed.text) < 50:
+        raise ParseError("לא נמצא בקובץ מספיק טקסט לעבוד איתו.")
+    return parsed

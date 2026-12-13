@@ -3,18 +3,27 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+import re
+
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import db
 from app.agent import run_chat
 from app.config import ROOT, deployment_info, settings
-from app.ingest import ensure_ingested
+from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload
+from app.parsing import ALLOWED_EXTENSIONS, ParseError
 from app.retrieval import MODES, search
 from app.tokens import ENCODING_NAME, count_tokens, token_breakdown
 
 log = logging.getLogger("nadlan")
+
+# Upload limits (the site has no login, so these are the protection).
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_UPLOADED_DOCS = 30
+MAX_COLLECTIONS = 20
+COLLECTION_RE = re.compile(r"^[\w\u0590-\u05FF][\w\u0590-\u05FF \-]{0,39}$")
 Mode = Literal["vector", "keyword_raw", "keyword", "hybrid", "hybrid_raw"]
 
 
@@ -91,11 +100,15 @@ class ChatRequest(BaseModel):
     temperature: float = Field(0.2, ge=0, le=2)
     top_k: int = Field(5, ge=1, le=10)
     defenses: bool = True
+    # Optional scope: search only one folder, or one document.
+    collection: str | None = Field(None, max_length=40)
+    doc_id: str | None = Field(None, max_length=40)
 
 
 @api.post("/chat")
 def chat(req: ChatRequest):
-    return run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses)
+    return run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses,
+                    collection=req.collection or None, doc_id=req.doc_id or None)
 
 
 class SearchRequest(BaseModel):
@@ -140,22 +153,30 @@ def evals(req: EvalsRequest):
 
 
 @api.get("/documents")
-def documents():
+def documents(collection: str | None = None):
     with db.pool().connection() as conn:
         rows = conn.execute(
             """SELECT d.id, d.title, d.doc_type, count(c.id), coalesce(sum(c.token_count), 0),
-                      count(*) FILTER (WHERE c.suspicious), coalesce(sum(c.pii_count), 0)
+                      count(*) FILTER (WHERE c.suspicious), coalesce(sum(c.pii_count), 0),
+                      d.collection, d.source, d.language, d.tags, d.filename
                FROM documents d LEFT JOIN chunks c ON c.doc_id = d.id
-               GROUP BY d.id ORDER BY d.id"""
+               WHERE %(c)s::text IS NULL OR d.collection = %(c)s::text
+               GROUP BY d.id ORDER BY d.collection, d.source, d.id""",
+            {"c": collection},
         ).fetchall()
-    keys = ["id", "title", "doc_type", "chunks", "tokens", "suspicious_chunks", "pii_count"]
+    keys = ["id", "title", "doc_type", "chunks", "tokens", "suspicious_chunks", "pii_count",
+            "collection", "source", "language", "tags", "filename"]
     return [dict(zip(keys, r)) for r in rows]
 
 
 @api.get("/documents/{doc_id}")
 def document(doc_id: str):
     with db.pool().connection() as conn:
-        doc = conn.execute("SELECT id, title, doc_type FROM documents WHERE id = %s", (doc_id,)).fetchone()
+        doc = conn.execute(
+            """SELECT id, title, doc_type, collection, source, filename, language, summary, tags,
+                      fields, processing FROM documents WHERE id = %s""",
+            (doc_id,),
+        ).fetchone()
         if not doc:
             raise HTTPException(404, "document not found")
         chunks = conn.execute(
@@ -163,8 +184,92 @@ def document(doc_id: str):
                FROM chunks WHERE doc_id = %s ORDER BY section""",
             (doc_id,),
         ).fetchall()
+    dkeys = ["id", "title", "doc_type", "collection", "source", "filename", "language", "summary", "tags",
+             "fields", "processing"]
     ckeys = ["id", "section", "heading", "content", "token_count", "suspicious", "pii_count", "search_text"]
-    return {"id": doc[0], "title": doc[1], "doc_type": doc[2], "chunks": [dict(zip(ckeys, c)) for c in chunks]}
+    return {**dict(zip(dkeys, doc)), "chunks": [dict(zip(ckeys, c)) for c in chunks]}
+
+
+@api.delete("/documents/{doc_id}")
+def delete_document(doc_id: str):
+    with db.pool().connection() as conn:
+        row = conn.execute("DELETE FROM documents WHERE id = %s AND source = 'upload' RETURNING id", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "אפשר למחוק רק קבצים שהועלו")
+    return {"deleted": doc_id}
+
+
+# --- Folders and uploads ------------------------------------------------------
+@api.get("/collections")
+def collections():
+    with db.pool().connection() as conn:
+        rows = conn.execute(
+            """SELECT c.name, count(d.id), count(d.id) FILTER (WHERE d.source = 'upload')
+               FROM collections c LEFT JOIN documents d ON d.collection = c.name
+               GROUP BY c.name, c.created_at
+               ORDER BY (c.name = %s) DESC, c.created_at""",
+            (SEED_COLLECTION,),
+        ).fetchall()
+        uploaded = conn.execute("SELECT count(*) FROM documents WHERE source = 'upload'").fetchone()[0]
+    return {
+        "collections": [{"name": n, "documents": d, "uploads": u, "builtin": n == SEED_COLLECTION} for n, d, u in rows],
+        "limits": {"max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024), "max_uploaded_docs": MAX_UPLOADED_DOCS,
+                   "uploaded_docs": uploaded, "extensions": sorted(ALLOWED_EXTENSIONS)},
+    }
+
+
+class CollectionRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+@api.post("/collections")
+def create_collection(req: CollectionRequest):
+    name = req.name.strip()
+    if not COLLECTION_RE.match(name):
+        raise HTTPException(400, "שם תיקייה: עד 40 תווים, אותיות, ספרות, רווח, מקף או קו תחתון")
+    with db.pool().connection() as conn:
+        n = conn.execute("SELECT count(*) FROM collections").fetchone()[0]
+        if n >= MAX_COLLECTIONS:
+            raise HTTPException(400, f"הגעת למקסימום של {MAX_COLLECTIONS} תיקיות")
+        row = conn.execute("INSERT INTO collections (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", (name,)).fetchone()
+    if not row:
+        raise HTTPException(409, "כבר יש תיקייה בשם הזה")
+    return {"name": name}
+
+
+@api.delete("/collections/{name}")
+def delete_collection(name: str):
+    if name == SEED_COLLECTION:
+        raise HTTPException(400, "אי אפשר למחוק את תיקיית מסמכי הדוגמה")
+    with db.pool().connection() as conn:
+        docs = conn.execute("DELETE FROM documents WHERE collection = %s RETURNING id", (name,)).fetchall()
+        row = conn.execute("DELETE FROM collections WHERE name = %s RETURNING name", (name,)).fetchone()
+    if not row:
+        raise HTTPException(404, "התיקייה לא נמצאה")
+    return {"deleted": name, "documents": len(docs)}
+
+
+@api.post("/upload")
+def upload(file: UploadFile = File(...), collection: str = Form(...)):
+    with db.pool().connection() as conn:
+        if not conn.execute("SELECT 1 FROM collections WHERE name = %s", (collection,)).fetchone():
+            raise HTTPException(404, "התיקייה לא נמצאה")
+        if collection == SEED_COLLECTION:
+            raise HTTPException(400, "תיקיית מסמכי הדוגמה לקריאה בלבד. צרו תיקייה חדשה להעלאה.")
+        uploaded = conn.execute("SELECT count(*) FROM documents WHERE source = 'upload'").fetchone()[0]
+    if uploaded >= MAX_UPLOADED_DOCS:
+        raise HTTPException(400, f"הגעתם למקסימום של {MAX_UPLOADED_DOCS} קבצים. מחקו קבצים כדי להעלות חדשים.")
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f"הקובץ גדול מ-{MAX_UPLOAD_BYTES // (1024 * 1024)}MB")
+    filename = (file.filename or "upload").replace("\\", "/").rsplit("/", 1)[-1][:120]
+    try:
+        return ingest_upload(filename, data, collection)
+    except (ParseError, UploadError) as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:  # model / embedding errors: report, do not leak internals
+        log.exception("upload failed")
+        raise HTTPException(502, f"העיבוד נכשל: {type(e).__name__}") from e
 
 
 app.include_router(public)

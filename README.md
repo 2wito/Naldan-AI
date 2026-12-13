@@ -50,6 +50,11 @@ flowchart LR
 | עלות ו-latency | כרטיסי עלות וזמן, בר פירוק זמנים (embedding / DB / LLM / tools), cache hit | `agent.py`, `retrieval.py` |
 | Evals, precision/recall | טאב Evals: precision@k, recall@k, MRR לכל שיטה, פילוח prefix, hit/miss לכל שאלה | `evals.py` |
 | Cloud + Auth | סקריפט דיפלוי ל-App Service, Easy Auth, `REQUIRE_AUTH` | `deploy/`, `main.py` |
+| העלאת קבצים | טאב מסמכים: תיקיות, העלאת PDF/DOCX/TXT/MD, "תהליך העיבוד" (קריאה, חילוץ, קטעים, embeddings) | `parsing.py`, `ingest.py` |
+| חילוץ שדות (Information Extraction) | טבלת השדות במסמך: ערך + ציטוט מדויק + "נמצא בטקסט"/"לא אומת" | `extraction.py` |
+| Grounding | השרת מחפש כל ציטוט בטקסט; שדה בלי ציטוט אמיתי מסומן "לא אומת" | `extraction.py` |
+| Metadata filtering | בחירת תיקייה/מסמך בצ'אט; צעד החיפוש מציין את הטווח ואת הסריקה המדויקת במקום HNSW | `retrieval.py` |
+| שאלות על שדות | הכלי `get_document_fields`, ציטוט "שדות שחולצו"; שאלה בעברית על חוזה באנגלית ולהפך | `agent.py` |
 
 ## הרצה מקומית
 
@@ -187,6 +192,20 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 - **רעש מהסרת תחיליות:** "מותר" מייצר גם "ותר", ו"בעלי" מייצר "עלי". זו מגבלה של כללים פשוטים בלי מילון.
 - המאגר קטן (40 קטעים), ולכן כל השיטות קרובות לתקרה. זה סט לבדיקה ולהשוואה, לא benchmark.
 
+## העלאת מסמכים משלכם
+
+בטאב **מסמכים** יוצרים תיקייה (למשל `LA`) ומעלים אליה חוזים: PDF, DOCX, TXT או MD, בעברית או באנגלית. לכל קובץ:
+
+1. **קריאה** (`parsing.py`): pypdf ל-PDF, קריאת ה-XML של DOCX, וזיהוי קידוד ב-TXT. שורות עברית הפוכות (קורה ב-PDF) מזוהות ומתוקנות. PDF סרוק נדחה, כי צריך OCR.
+2. **מיסוך PII** לפני כל שליחה למודל.
+3. **חילוץ שדות** (`extraction.py`): קריאה אחת ל-LLM עם `json_schema` strict. 18 שדות קבועים (שכר דירה, פיקדון, תאריכים, צדדים, חיות מחמד...) ועוד שדות חופשיים, לכל אחד ערך + ציטוט. במצב mock: כללי regex בעברית ובאנגלית.
+4. **בדיקת עיגון:** כל ציטוט נבדק מול הטקסט (אחרי נרמול רווחים ומרכאות). מה שלא נמצא מסומן "לא אומת".
+5. **חלוקה לקטעים** לפי כותרות סעיפים בשתי השפות, או לפי פסקאות כשאין מבנה, ו-**embeddings**.
+
+בצ'אט בוחרים "שואלים על" תיקייה או מסמך. השרת אוכף את הטווח גם על החיפוש וגם על `get_document_fields`, כך שהמודל לא יכול לבקש מסמכים מחוץ לו. עם סינון, החיפוש הווקטורי סורק את השורות המסוננות במקום אינדקס HNSW: עם HNSW הסינון קורה אחרי השליפה, ובתיקייה קטנה הוא היה מחזיר כמעט כלום.
+
+**מגבלות באתר הפתוח:** עד 5MB לקובץ, עד 30 קבצים שהועלו בסך הכול, עד 20 תיקיות. "מסמכי דוגמה" לקריאה בלבד, וה-Evals רצים רק עליה. קבצים שהועלו נשמרים במלואם ב-DB, אז אל תעלו מסמכים עם פרטים אישיים אמיתיים כל עוד האתר פתוח בלי התחברות.
+
 ## מגבלות ומה הייתי מוסיף בפרודקשן
 
 - **הרשאות:** RBAC ו-Row-Level Security ב-Postgres, כך שכל משתמש רואה רק את המסמכים של הנכסים שלו.
@@ -196,16 +215,18 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 - **Evals:** LLM-as-judge לאיכות התשובות (נאמנות למקור, שלמות), ולא רק מדדי שליפה; הרצה ב-CI על כל שינוי בפרומפט.
 - **תפעול:** לוגים וטלמטריה (Application Insights), rate limiting, streaming של תשובות, קליטת מסמכים בתהליך רקע ולא בעלייה.
 - **MCP:** שרת MCP שחושף את `search_documents` ו-`query_deals`, כדי שכל סוכן (למשל Claude Desktop או Copilot) יוכל להשתמש באותם כלים.
+- **מסמכים:** OCR (Azure AI Document Intelligence) ל-PDF סרוקים ולטבלאות; עיבוד ברקע עם תור במקום בתוך הבקשה; סכמת שדות לכל סוג מסמך; Blob Storage לקובץ המקורי.
 - **ב-POC הזה:** ספירת טוקנים במצב mock היא הערכה; הסוכן ב-mock מבוסס כללים ולא מבין שפה; מחירים לא מאומתים.
 
 ## מבנה הפרויקט
 
 ```
 app/        main.py, config.py, llm.py, mock_agent.py, hebrew.py, chunking.py, db.py,
-            retrieval.py, agent.py, security.py, tokens.py, evals.py, ingest.py
+            retrieval.py, agent.py, security.py, tokens.py, evals.py, ingest.py,
+            parsing.py (קריאת קבצים), extraction.py (חילוץ שדות)
 static/     index.html, app.js, style.css
 data/       docs/*.md, deals.csv, golden_set.json
 scripts/    generate_deals.py
-tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB)
-deploy/     azure-deploy.ps1
+tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB), upload (DB)
+deploy/     azure-deploy.ps1, setup-github-deploy.ps1
 ```

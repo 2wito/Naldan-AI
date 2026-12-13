@@ -23,3 +23,9 @@ requires_db = pytest.mark.skipif(not DB_AVAILABLE, reason="local Postgres not ru
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "integration: needs the local Postgres DB")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    from app import db
+
+    db.close_pool()  # avoid "couldn't stop thread" warnings at exit

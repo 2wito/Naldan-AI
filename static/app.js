@@ -21,8 +21,17 @@ async function api(path, body) {
   const res = await fetch(`/api${path}`, opts);
   if (!res.ok) {
     let detail = res.statusText;
-    try { detail = JSON.stringify((await res.json()).detail); } catch { /* keep statusText */ }
-    throw new Error(`${res.status}: ${detail}`);
+    try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep statusText */ }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+async function apiSend(method, path, form) {
+  const res = await fetch(`/api${path}`, { method, body: form });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep */ }
+    throw new Error(detail);
   }
   return res.json();
 }
@@ -32,7 +41,7 @@ const loaded = {};
 function showTab(name) {
   $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
   $$(".tab-panel").forEach((p) => (p.hidden = p.id !== `tab-${name}`));
-  if (name === "docs" && !loaded.docs) { loaded.docs = true; loadDocs(); }
+  if (name === "docs" && !loaded.docs) { loaded.docs = true; loadFolders(); }
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
@@ -153,6 +162,8 @@ async function ask() {
     temperature: Number(tempInput.value),
     top_k: Number($("#top_k").value),
     defenses: $("#defenses").checked,
+    collection: $("#scope-collection").value || null,
+    doc_id: $("#scope-doc").value || null,
   };
   try {
     const res = await api("/chat", body);
@@ -175,6 +186,8 @@ function renderAnswer(res) {
     .map((c) =>
       c.doc_id === "deals"
         ? `<span class="tag">מקור: טבלת עסקאות (query_deals)</span>`
+        : c.section === "fields"
+        ? `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="fields" data-quote="${esc(c.quote)}" title="${esc(c.quote)}">שדות שחולצו: ${esc(c.doc_id)}</button>`
         : `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="${esc(c.section)}" title="${esc(c.quote)}">${esc(c.doc_id)} §${esc(c.section)}</button>`
     )
     .join("");
@@ -183,7 +196,8 @@ function renderAnswer(res) {
   else tags.push(`<span class="tag">${CONF[res.confidence] || res.confidence}</span>`);
   if (!res.trace.defenses) tags.push(`<span class="tag danger">הגנות כבויות</span>`);
   const div = addMsg(`bot ${cls}`, `<div>${esc(res.answer)}</div><div class="meta">${cites}${tags.join("")}</div>`);
-  $$(".cite", div).forEach((b) => b.addEventListener("click", () => openChunk(b.dataset.doc, b.dataset.section)));
+  $$(".cite", div).forEach((b) => b.addEventListener("click", () =>
+    b.dataset.section === "fields" ? openFieldsCitation(b.dataset.doc, b.dataset.quote) : openChunk(b.dataset.doc, b.dataset.section)));
 }
 
 // cache of loaded documents for the citation dialog
@@ -192,6 +206,28 @@ async function getDoc(id) {
   if (!docCache[id]) docCache[id] = await api(`/documents/${encodeURIComponent(id)}`);
   return docCache[id];
 }
+// A citation of an extracted field: show the field, its quote, and the chunk that contains the quote.
+async function openFieldsCitation(docId, quote) {
+  const dlg = $("#chunk-dialog");
+  $("#chunk-dialog-body").innerHTML = "<p>טוען…</p>";
+  dlg.showModal();
+  try {
+    const doc = await getDoc(docId);
+    const fields = (doc.fields && doc.fields.fields) || {};
+    const entry = Object.entries(fields).find(([, v]) => (v.quote || "") === quote);
+    const norm = (t) => (t || "").replace(/\s+/g, " ").trim();
+    const ch = doc.chunks.find((c) => quote && norm(c.content).includes(norm(quote)));
+    $("#chunk-dialog-body").innerHTML = `<h3>${esc(doc.title)}</h3>
+      <div class="meta"><span class="tag">${esc(docId)}</span><span class="tag">שדה שה-AI חילץ בזמן ההעלאה</span>
+        ${entry ? (entry[1].verified ? '<span class="tag good">הציטוט נמצא בטקסט</span>' : '<span class="tag warn">לא אומת</span>') : ""}</div>
+      ${entry ? `<p><b>${esc(FIELD_LABELS[entry[0]] || entry[0])}:</b> ${esc(fieldValue(entry[0], entry[1].value, fields.currency && fields.currency.value))}</p>` : ""}
+      <p><b>ציטוט:</b> <span dir="auto">${esc(quote)}</span></p>
+      ${ch ? `<p class="hint">מתוך §${ch.section} ${esc(ch.heading)}:</p><p dir="auto">${esc(ch.content)}</p>` : ""}`;
+  } catch (e) {
+    $("#chunk-dialog-body").innerHTML = `<p>שגיאה: ${esc(e.message)}</p>`;
+  }
+}
+
 async function openChunk(docId, section) {
   const dlg = $("#chunk-dialog");
   $("#chunk-dialog-body").innerHTML = "<p>טוען…</p>";
@@ -321,7 +357,15 @@ function renderStep(s) {
   let extra = "";
   if (s.name === "search_documents") {
     const cand = Object.entries(s.candidates || {}).map(([m, n]) => `${m}: ${n}`).join(", ");
-    extra = `<div class="step-meta">${num(`embedding ${fmt.ms(s.embedding_ms)}${s.cache_hit ? " (cache hit)" : ""} · DB ${fmt.ms(s.db_ms)}`)} · מועמדים ${num(cand)}</div>`;
+    const sc = s.scope || {};
+    const scopeTxt = sc.doc_id ? `מוגבל למסמך ${num(esc(sc.doc_id))}` : sc.collection ? `מוגבל לתיקייה ${esc(folderName(sc.collection))}` : "";
+    extra = `<div class="step-meta">${num(`embedding ${fmt.ms(s.embedding_ms)}${s.cache_hit ? " (cache hit)" : ""} · DB ${fmt.ms(s.db_ms)}`)} · מועמדים ${num(cand)}</div>
+      ${scopeTxt ? `<div class="step-meta">${scopeTxt}. עם סינון, החיפוש הווקטורי סורק את כל השורות המסוננות במקום אינדקס HNSW, כדי לא לפספס תוצאות.</div>` : ""}`;
+  } else if (s.name === "get_document_fields") {
+    const docs = (s.documents || []).map((d) => `${esc(d.title)} (${d.fields} שדות)`).join(", ") || "אין";
+    extra = `<div class="step-meta">השדות שה-AI חילץ בזמן ההעלאה, מתוך עמודת JSONB. הטווח נקבע בשרת לפי הבחירה בצ'אט, לא לפי המודל.</div>
+      <div class="step-meta">מסמכים: ${docs}</div>
+      <pre>${esc(s.sql || "")}\n\nparams = ${esc(JSON.stringify(s.params))}</pre>`;
   } else if (s.name === "query_deals") {
     extra = `<div class="step-meta">SQL פרמטרי בתוך טרנזקציית READ ONLY. המודל מספק רק ערכים, לא SQL.</div>
       <pre>${esc(s.sql || "")}\n\nparams = ${esc(JSON.stringify(s.params))}\nresult = ${esc(JSON.stringify(s.result))}</pre>`;
@@ -445,30 +489,251 @@ function renderEvals(res) {
 }
 
 // ---------------------------------------------------------------- documents
-async function loadDocs() {
+// ---------------------------------------------------------------- folders, uploads, documents
+const FIELD_LABELS = {
+  property_address: "כתובת הנכס", city: "עיר", landlord: "משכיר", tenant: "שוכר",
+  start_date: "תחילת השכירות", end_date: "סיום השכירות", term_months: "תקופה (חודשים)",
+  monthly_rent: "שכר דירה חודשי", currency: "מטבע", security_deposit: "פיקדון",
+  payment_due_day: "יום תשלום בחודש", late_fee: "קנס איחור", pets_allowed: "חיות מחמד",
+  utilities: "חשבונות", parking: "חניה", notice_period_days: "הודעה מוקדמת (ימים)",
+  rent_increase: "העלאת שכר דירה", signed_date: "תאריך חתימה",
+};
+const DOC_TYPES = { lease: "חוזה שכירות", sale_contract: "חוזה מכר", procedure: "נוהל", project: "פרויקט",
+  notice: "הודעה", invoice: "חשבונית", plan: "תוכנית", other: "אחר" };
+const LANGS = { he: "עברית", en: "אנגלית", mixed: "עברית ואנגלית", other: "אחר" };
+const folderName = (n) => (n === "demo" ? "מסמכי דוגמה" : n);
+
+let folders = [];
+let limits = {};
+let currentFolder = "demo";
+
+async function loadFolders(select) {
   try {
-    const docs = await api("/documents");
-    $("#docs-list").innerHTML = docs.map((d) => `<li><button data-id="${esc(d.id)}">
+    const res = await api("/collections");
+    folders = res.collections;
+    limits = res.limits;
+  } catch (err) {
+    $("#folder-list").innerHTML = `<li class="miss">שגיאה: ${esc(err.message)}</li>`;
+    return;
+  }
+  if (select) currentFolder = select;
+  if (!folders.some((f) => f.name === currentFolder)) currentFolder = "demo";
+  $("#folder-list").innerHTML = folders.map((f) => `<li><button type="button" data-name="${esc(f.name)}"
+      aria-current="${f.name === currentFolder}"><span>${esc(folderName(f.name))}</span>
+      <span class="count num">${f.documents}</span></button></li>`).join("");
+  $$("#folder-list button").forEach((b) => b.addEventListener("click", () => openFolder(b.dataset.name)));
+  fillScopeFolders();
+  openFolder(currentFolder);
+}
+
+async function openFolder(name) {
+  currentFolder = name;
+  $$("#folder-list button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.name === name)));
+  const f = folders.find((x) => x.name === name);
+  const writable = f && !f.builtin;
+  $("#upload-box").hidden = !writable;
+  if (writable) {
+    $("#upload-target").textContent = folderName(name);
+    $("#upload-max").textContent = limits.max_upload_mb;
+    $("#upload-quota").textContent = `הועלו ${limits.uploaded_docs} מתוך ${limits.max_uploaded_docs} קבצים אפשריים באתר.`;
+  }
+  $("#doc-view").innerHTML = writable && !f.documents
+    ? `<div class="folder-empty"><h3>${esc(name)}</h3><p>התיקייה ריקה. העלו חוזים מהטופס שמימין, וה-AI יקרא אותם, יחלץ שדות ויתייג אותם.</p>
+       <button type="button" class="link danger" id="delete-folder">מחיקת התיקייה</button></div>`
+    : `<p class="empty">בחרו מסמך מהרשימה.</p>`;
+  $("#delete-folder")?.addEventListener("click", () => deleteFolder(name));
+  await loadDocs(name);
+}
+
+async function loadDocs(collection) {
+  try {
+    const docs = await api(`/documents?collection=${encodeURIComponent(collection)}`);
+    $("#docs-list").innerHTML = docs.map((d) => `<li><button type="button" data-id="${esc(d.id)}">
       <span class="t">${esc(d.title)}</span>
-      <span class="m"><span>${esc(d.doc_type)}</span><span>${d.chunks} קטעים</span><span>${d.tokens} טוקנים</span>
+      <span class="m"><span>${esc(DOC_TYPES[d.doc_type] || d.doc_type)}</span>${d.language ? `<span>${esc(LANGS[d.language] || d.language)}</span>` : ""}
+        <span>${d.chunks} קטעים</span>
         ${d.suspicious_chunks ? `<span class="tag danger">${d.suspicious_chunks} חשוד</span>` : ""}
-        ${d.pii_count ? `<span class="tag warn">PII ${d.pii_count}</span>` : ""}</span></button></li>`).join("");
+        ${d.pii_count ? `<span class="tag warn">PII ${d.pii_count}</span>` : ""}</span>
+      ${(d.tags || []).length ? `<span class="m tags">${d.tags.slice(0, 4).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</span>` : ""}
+      </button></li>`).join("") || `<li class="empty-li">אין עדיין מסמכים בתיקייה.</li>`;
     $$("#docs-list button").forEach((b) => b.addEventListener("click", () => showDoc(b.dataset.id)));
   } catch (err) {
     $("#docs-list").innerHTML = `<li class="miss">שגיאה: ${esc(err.message)}</li>`;
   }
 }
+
+$("#new-folder").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("#new-folder-name").value.trim();
+  if (!name) return;
+  $("#folder-error").hidden = true;
+  try {
+    await api("/collections", { name });
+    $("#new-folder-name").value = "";
+    await loadFolders(name);
+  } catch (err) {
+    $("#folder-error").textContent = err.message;
+    $("#folder-error").hidden = false;
+  }
+});
+
+async function deleteFolder(name) {
+  if (!confirm(`למחוק את התיקייה "${name}" ואת כל הקבצים שבה? אי אפשר לבטל את זה.`)) return;
+  try {
+    await apiSend("DELETE", `/collections/${encodeURIComponent(name)}`);
+    await loadFolders("demo");
+  } catch (err) { alert(err.message); }
+}
+
+// Upload: one file at a time, so each gets its own status line and errors stay separate.
+$("#file-input").addEventListener("change", (e) => { uploadFiles([...e.target.files]); e.target.value = ""; });
+const dz = $("#dropzone");
+["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
+dz.addEventListener("drop", (e) => uploadFiles([...e.dataTransfer.files]));
+
+let uploading = false;
+async function uploadFiles(files) {
+  if (!files.length || uploading) return;
+  uploading = true;
+  const folder = currentFolder;
+  for (const file of files) {
+    const li = document.createElement("li");
+    li.innerHTML = `<b>${esc(file.name)}</b><span class="st">קורא, מחלץ שדות ושומר במאגר…</span>`;
+    $("#upload-status").prepend(li);
+    if (file.size > (limits.max_upload_mb || 5) * 1024 * 1024) {
+      li.classList.add("err");
+      $(".st", li).textContent = `גדול מ-${limits.max_upload_mb}MB`;
+      continue;
+    }
+    const form = new FormData();
+    form.append("file", file);
+    form.append("collection", folder);
+    try {
+      const res = await apiSend("POST", "/upload", form);
+      const st = Object.fromEntries(res.processing.steps.map((x) => [x.step, x]));
+      li.classList.add("ok");
+      $(".st", li).innerHTML = `${num(`${st.extract.fields}`)} שדות (${num(`${st.extract.verified}`)} מאומתים) · ${num(`${st.chunk.chunks}`)} קטעים · ${num(fmt.usd(res.processing.total_cost_usd))} · ${num(fmt.ms(res.processing.total_ms))}`;
+      li.dataset.id = res.id;
+      li.addEventListener("click", () => showDoc(res.id));
+    } catch (err) {
+      li.classList.add("err");
+      $(".st", li).textContent = err.message;
+    }
+  }
+  uploading = false;
+  await loadFolders(folder);
+}
+
+function fieldValue(key, v, currency) {
+  if (key === "pets_allowed") return v ? "מותר" : "אסור";
+  if ((key === "monthly_rent" || key === "security_deposit") && typeof v === "number") {
+    const sym = { USD: "$", ILS: "ש\"ח", EUR: "€" }[currency] || currency || "";
+    return sym === "$" ? `$${v.toLocaleString("en-US")}` : `${v.toLocaleString("en-US")} ${sym}`;
+  }
+  return String(v);
+}
+
 async function showDoc(id) {
   $$("#docs-list button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.id === id)));
+  delete docCache[id];
   const doc = await getDoc(id);
-  $("#doc-view").innerHTML = `<h3>${esc(doc.title)}</h3>${doc.chunks.map((c) => `
+  const upload = doc.source === "upload";
+  const f = (doc.fields && doc.fields.fields) || {};
+  const other = (doc.fields && doc.fields.other_fields) || [];
+  const currency = f.currency && f.currency.value;
+  const rows = Object.entries(f).map(([k, item]) => `<tr>
+      <td>${esc(FIELD_LABELS[k] || k)}</td>
+      <td class="val">${esc(fieldValue(k, item.value, currency))}</td>
+      <td class="quote" dir="auto">${esc(item.quote || "")}</td>
+      <td>${item.verified ? '<span class="tag good">נמצא בטקסט</span>' : '<span class="tag warn">לא אומת</span>'}</td></tr>`).join("")
+    + other.map((o) => `<tr><td>${esc(o.name)}</td><td class="val">${esc(o.value)}</td>
+      <td class="quote" dir="auto">${esc(o.quote || "")}</td>
+      <td>${o.verified ? '<span class="tag good">נמצא בטקסט</span>' : '<span class="tag warn">לא אומת</span>'}</td></tr>`).join("");
+  const steps = upload && doc.processing ? doc.processing.steps : [];
+  const stepTxt = {
+    parse: (x) => `קריאה: ${esc(x.kind.toUpperCase())}${x.pages ? `, ${x.pages} עמודים` : ""}, ${num(fmt.int(x.chars))} תווים, שפה: ${esc(LANGS[x.language] || x.language)}${x.notes.length ? `. ${esc(x.notes.join(". "))}` : ""}`,
+    extract: (x) => `חילוץ שדות: ${num(esc(x.model))}, ${num(`${fmt.int(x.input_tokens)} in / ${fmt.int(x.output_tokens)} out`)}${x.estimated ? " (הערכה)" : ""}, ${num(fmt.usd(x.cost_usd))}, ${num(fmt.ms(x.ms))}. ${x.verified} שדות נמצאו בטקסט, ${x.unverified} לא אומתו`,
+    chunk: (x) => `חלוקה לקטעים: ${x.strategy === "sections" ? "לפי סעיפים" : "לפי פסקאות (לא נמצאו כותרות)"}, ${x.chunks} קטעים, ${num(fmt.int(x.tokens))} טוקנים${x.suspicious ? `, <span class="tag danger">${x.suspicious} חשודים</span>` : ""}`,
+    embed: (x) => `Embeddings: ${num(esc(x.model))}, ${num(fmt.int(x.tokens))} טוקנים, ${num(fmt.usd(x.cost_usd))}, ${num(fmt.ms(x.ms))}`,
+  };
+  $("#doc-view").innerHTML = `
+    <header class="doc-head">
+      <h3>${esc(doc.title)}</h3>
+      <p class="doc-meta">${esc(DOC_TYPES[doc.doc_type] || doc.doc_type)} · ${esc(folderName(doc.collection))}${doc.language ? ` · ${esc(LANGS[doc.language] || doc.language)}` : ""}${doc.filename ? ` · <span class="num">${esc(doc.filename)}</span>` : ""}</p>
+      ${(doc.tags || []).length ? `<p class="tags">${doc.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</p>` : ""}
+      <div class="doc-actions">
+        <button type="button" class="primary" id="ask-doc">שאלו על המסמך הזה</button>
+        ${upload ? '<button type="button" class="link danger" id="delete-doc">מחיקת המסמך</button>' : ""}
+      </div>
+    </header>
+    ${doc.summary ? `<p class="doc-summary">${esc(doc.summary)}</p>` : ""}
+    ${rows ? `<h4>השדות שה-AI חילץ</h4>
+      <div class="table-scroll"><table class="grid fields-table"><thead><tr><th>שדה</th><th>ערך</th><th>ציטוט מהמסמך</th><th>אימות</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="hint">שדה "נמצא בטקסט" אומר שהשרת מצא את הציטוט במסמך עצמו. שדה "לא אומת" נשמר, אבל הסוכן מסמן אותו כלא מאומת כשהוא משתמש בו.</p>` : ""}
+    ${steps.length ? `<details class="processing"><summary>תהליך העיבוד (${num(fmt.usd(doc.processing.total_cost_usd))}, ${num(fmt.ms(doc.processing.total_ms))})</summary>
+      <ol>${steps.map((x) => `<li>${stepTxt[x.step] ? stepTxt[x.step](x) : esc(x.step)}</li>`).join("")}</ol></details>` : ""}
+    <h4>קטעים במאגר (${doc.chunks.length})</h4>
+    ${doc.chunks.map((c) => `
     <article class="chunk-card ${c.suspicious ? "susp" : ""}">
       <header><b>§${c.section} ${esc(c.heading)}</b><span class="tag">${c.token_count} טוקנים</span>
         ${c.suspicious ? '<span class="tag danger">חשוד ב-prompt injection</span>' : ""}
         ${c.pii_count ? `<span class="tag warn">PII ${c.pii_count}</span>` : ""}</header>
-      <p>${esc(c.content)}</p>
+      <p dir="auto">${esc(c.content)}</p>
       <details><summary>טקסט החיפוש (טוקנים + וריאנטים)</summary>${esc(c.search_text)}</details>
     </article>`).join("")}`;
+  $("#ask-doc").addEventListener("click", () => askAbout(doc.collection, doc.id));
+  $("#delete-doc")?.addEventListener("click", async () => {
+    if (!confirm(`למחוק את "${doc.title}"? אי אפשר לבטל את זה.`)) return;
+    try {
+      await apiSend("DELETE", `/documents/${encodeURIComponent(doc.id)}`);
+      delete docCache[doc.id];
+      await loadFolders(doc.collection);
+    } catch (err) { alert(err.message); }
+  });
 }
 
+// ---------------------------------------------------------------- chat scope
+async function fillScopeFolders() {
+  if (!folders.length) {
+    try { folders = (await api("/collections")).collections; } catch { return; }
+  }
+  const sel = $("#scope-collection");
+  const keep = sel.value;
+  sel.innerHTML = `<option value="">כל המסמכים</option>` + folders.map((f) =>
+    `<option value="${esc(f.name)}">${esc(folderName(f.name))} (${f.documents})</option>`).join("");
+  if (folders.some((f) => f.name === keep)) sel.value = keep;
+}
+
+async function fillScopeDocs(collection, selectId) {
+  const label = $("#scope-doc-label");
+  const sel = $("#scope-doc");
+  if (!collection) { label.hidden = true; sel.value = ""; updateSamples(); return; }
+  const docs = await api(`/documents?collection=${encodeURIComponent(collection)}`);
+  sel.innerHTML = `<option value="">כל התיקייה</option>` + docs.map((d) =>
+    `<option value="${esc(d.id)}">${esc(d.title)}</option>`).join("");
+  sel.value = selectId || "";
+  label.hidden = false;
+  updateSamples();
+}
+
+function updateSamples() {
+  const c = $("#scope-collection").value;
+  const uploaded = c && c !== "demo";
+  $("#scope-samples").hidden = !uploaded;
+  $("#demo-samples").hidden = uploaded;
+}
+
+$("#scope-collection").addEventListener("change", (e) => fillScopeDocs(e.target.value));
+$("#scope-doc").addEventListener("change", updateSamples);
+
+async function askAbout(collection, docId) {
+  await fillScopeFolders();
+  $("#scope-collection").value = collection;
+  await fillScopeDocs(collection, docId);
+  showTab("chat");
+  $("#question").focus();
+}
+
+fillScopeFolders();
 loadHeader();

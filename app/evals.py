@@ -45,7 +45,7 @@ def run_evals(top_k: int = 5) -> dict:
         scored, latencies = [], []
         for q in questions:
             t = time.perf_counter()
-            res = search(q["question"], mode=mode, top_k=top_k)
+            res = search(q["question"], mode=mode, top_k=top_k, collection="demo")  # uploads never change the numbers
             latencies.append((time.perf_counter() - t) * 1000)
             retrieved = [r["key"] for r in res["results"]]
             if q["expected"]:

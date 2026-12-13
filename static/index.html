@@ -35,6 +35,16 @@
     <section id="tab-chat" class="tab-panel chat-layout" role="tabpanel">
       <div class="chat-col">
         <form id="settings" class="settings" aria-label="הגדרות">
+          <label>שואלים על
+            <select id="scope-collection">
+              <option value="">כל המסמכים</option>
+            </select>
+          </label>
+          <label id="scope-doc-label" hidden>מסמך
+            <select id="scope-doc">
+              <option value="">כל התיקייה</option>
+            </select>
+          </label>
           <label>מצב חיפוש
             <select id="mode">
               <option value="hybrid">hybrid (וקטורי + מילות מפתח)</option>
@@ -57,7 +67,15 @@
           </label>
         </form>
 
-        <div class="samples" aria-label="שאלות לדוגמה">
+        <div id="scope-samples" class="samples" aria-label="שאלות על התיקייה שנבחרה" hidden>
+          <button type="button" class="chip">כמה שכירות משלמים פה?</button>
+          <button type="button" class="chip">What is the average monthly rent here?</button>
+          <button type="button" class="chip">האם מותר להחזיק חיות מחמד?</button>
+          <button type="button" class="chip">When does the lease end?</button>
+          <button type="button" class="chip">מה גובה הפיקדון?</button>
+          <button type="button" class="chip">Who is the landlord?</button>
+        </div>
+        <div id="demo-samples" class="samples" aria-label="שאלות לדוגמה">
           <button type="button" class="chip">האם מותר להחזיק כלב בדירה באחוזה?</button>
           <button type="button" class="chip">למשכיר יש אחריות לתיקון דחוף?</button>
           <button type="button" class="chip">מה זמן התגובה לקריאה דחופה?</button>
@@ -122,6 +140,22 @@
             <span class="where">רואים ב: הציטוטים הלחיצים בתשובה</span></li>
           <li><b>בדיקה אחרונה.</b> השרת מוודא שכל ציטוט מצביע על קטע שבאמת נשלף. תשובה בלי מקור תקין מוחלפת ב"לא מצאתי מידע על כך במסמכים". כך המערכת לא ממציאה.
             <span class="where">רואים ב: "בדיקת ציטוטים" באבטחה ואמינות</span></li>
+        </ol>
+      </section>
+
+      <section class="how-sec">
+        <h3>מה קורה כשמעלים קובץ</h3>
+        <ol class="flow">
+          <li><b>קריאת הטקסט.</b> PDF, DOCX, TXT או MD, בעברית או באנגלית. ב-PDF בעברית השורות נשמרות לפעמים הפוכות, והמערכת מזהה ומתקנת אותן. PDF סרוק (תמונה) נדחה, כי הוא דורש OCR.
+            <span class="where">רואים ב: מסמכים ← תהליך העיבוד</span></li>
+          <li><b>מיסוך פרטים מזהים.</b> טלפונים, מיילים ות"ז מוחלפים לפני שהטקסט נשלח למודל או ל-embeddings.</li>
+          <li><b>קריאה וחילוץ שדות.</b> המודל קורא את המסמך ומחזיר JSON לפי סכמה קשיחה: סוג מסמך, תגיות, סיכום, ושדות כמו שכר דירה, פיקדון, תאריכים, צדדים וחיות מחמד. לכל שדה הוא חייב לצרף ציטוט מדויק מהמסמך.
+            <span class="where">רואים ב: טבלת השדות במסמך</span></li>
+          <li><b>בדיקת עיגון.</b> השרת מחפש כל ציטוט בטקסט עצמו. שדה שהציטוט שלו לא נמצא מסומן "לא אומת", והסוכן אומר את זה כשהוא משתמש בו.</li>
+          <li><b>חלוקה לקטעים.</b> לפי כותרות של סעיפים בעברית או באנגלית. אם אין מבנה, לפי פסקאות. כל קטע מקבל כותרת הקשר עם שם המסמך והסעיף.</li>
+          <li><b>Embeddings ושמירה.</b> הקטעים נשמרים ב-pgvector לצד השדות (JSONB) והטקסט המלא, כדי שאפשר יהיה לחשב אותם מחדש אם מודל ה-embeddings מתחלף.</li>
+          <li><b>שאלות.</b> בצ'אט בוחרים תיקייה או מסמך. השרת מגביל את החיפוש ואת כלי השדות (<code>get_document_fields</code>) לטווח הזה, גם אם המודל מבקש יותר. "כמה שכירות משלמים פה?" עונה מהשדות, עם ציטוט. אפשר לשאול בעברית על מסמך באנגלית ולהפך.
+            <span class="where">רואים ב: צעדי הסוכן, הכלי get_document_fields</span></li>
         </ol>
       </section>
 
@@ -200,12 +234,13 @@
 
       <section class="how-sec">
         <h3>בסיס הנתונים</h3>
-        <p class="how-p">ארבע טבלאות. כל המסמכים והעסקאות בדויים ולדוגמה בלבד.</p>
+        <p class="how-p">חמש טבלאות. מסמכי הדוגמה והעסקאות בדויים. קבצים שמעלים נשמרים כמו שהם.</p>
         <div class="table-scroll">
           <table class="grid how-table">
             <thead><tr><th>טבלה</th><th>מה יש בה</th></tr></thead>
             <tbody>
-              <tr><td><code>documents</code></td><td>מסמך אחד בכל שורה: מזהה, כותרת וסוג (חוזה, נוהל, פרויקט, תוכנית, הודעה).</td></tr>
+              <tr><td><code>documents</code></td><td>מסמך אחד בכל שורה: מזהה, כותרת, סוג, תיקייה ושפה. בקבצים שהועלו גם תגיות, סיכום, השדות שחולצו (<code>fields</code>, JSONB) והטקסט המלא.</td></tr>
+              <tr><td><code>collections</code></td><td>התיקיות. "מסמכי דוגמה" מובנית ולקריאה בלבד. ה-Evals רצים רק עליה, כך שקבצים שהועלו לא משנים את המספרים.</td></tr>
               <tr><td><code>chunks</code></td><td>קטע לכל סעיף. כל קטע מתחיל בכותרת הקשר (שם המסמך ומספר הסעיף), כדי שיהיה מובן גם לבד. לכל קטע: וקטור של 1536 מספרים (<code>embedding</code>), שני אינדקסים של מילים (<code>tsv_raw</code> בלי טיפול בעברית, <code>tsv_heb</code> עם וריאנטים בלי תחיליות), מספר טוקנים, דגל <code>suspicious</code> ומספר פרטים מזהים.</td></tr>
               <tr><td><code>deals</code></td><td>80 עסקאות מכירה בדויות: עיר, שכונה, חדרים, מ"ר, קומה, מחיר ותאריך.</td></tr>
               <tr><td><code>meta</code></td><td>עם איזה מודל נוצרו הווקטורים. אם המודל מתחלף, המערכת קולטת את כל המסמכים מחדש בעלייה, כי וקטורים ממודלים שונים לא ניתנים להשוואה.</td></tr>
@@ -275,7 +310,7 @@ WHERE city = :city
           <dt>השוואת חיפוש</dt><dd>אותה שאילתה בחמש שיטות חיפוש, זו לצד זו. טוב לראות איך הטיפול בתחיליות בעברית משנה את התוצאות.</dd>
           <dt>טוקנים</dt><dd>אותו משפט בעברית ובאנגלית: כמה טוקנים, כמה זה עולה, ואיך הטקסט נחתך. עם ניקוד המספר קופץ פי שלושה.</dd>
           <dt>Evals</dt><dd>סט של 17 שאלות עם התשובה הנכונה. מודד כמה טוב כל שיטת חיפוש מוצאת את הקטע הנכון (precision, recall, MRR).</dd>
-          <dt>מסמכים</dt><dd>כל המסמכים במאגר, מפוצלים לקטעים, עם סימון של קטעים חשודים ושל פרטים מזהים.</dd>
+          <dt>מסמכים</dt><dd>תיקיות, העלאת קבצים, והשדות שה-AI חילץ מכל מסמך עם הציטוט שמאחוריהם. גם הקטעים במאגר, עם סימון של קטעים חשודים ושל פרטים מזהים.</dd>
         </dl>
       </section>
 
@@ -344,11 +379,34 @@ WHERE city = :city
     <!-- 5. Documents -->
     <section id="tab-docs" class="tab-panel" role="tabpanel" hidden>
       <div class="page-head">
-        <h2>מסמכים במאגר</h2>
-        <p>כל מסמך מפוצל לקטעים לפי סעיפים. קטע חשוד מסומן כבר בזמן הקליטה.</p>
+        <h2>מסמכים ותיקיות</h2>
+        <p>העלו חוזה בעברית או באנגלית. המערכת מפרקת אותו לקטעים, שומרת אותם במאגר הווקטורי, וה-AI קורא אותו, מחלץ את השדות ומתייג אותו. כל שדה מגיע עם ציטוט מהמסמך.</p>
       </div>
       <div class="docs-layout">
-        <ul id="docs-list" class="docs-list"></ul>
+        <aside class="docs-side">
+          <section class="folders" aria-labelledby="folders-h">
+            <h3 id="folders-h">תיקיות</h3>
+            <ul id="folder-list" class="folder-list"></ul>
+            <form id="new-folder" class="new-folder">
+              <label class="visually-hidden" for="new-folder-name">שם תיקייה חדשה</label>
+              <input id="new-folder-name" type="text" maxlength="40" placeholder="תיקייה חדשה, למשל LA" required>
+              <button type="submit">יצירה</button>
+            </form>
+            <p id="folder-error" class="form-error" role="alert" hidden></p>
+          </section>
+
+          <section id="upload-box" class="upload-box" hidden>
+            <label id="dropzone" class="dropzone" for="file-input">
+              <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt,.md">
+              <b>העלאת קבצים לתיקייה <span id="upload-target"></span></b>
+              <span>גררו לכאן או לחצו לבחירה. PDF, DOCX, TXT או MD, עד <span id="upload-max"></span>MB לקובץ.</span>
+            </label>
+            <ul id="upload-status" class="upload-status" aria-live="polite"></ul>
+            <p id="upload-quota" class="upload-quota"></p>
+          </section>
+
+          <ul id="docs-list" class="docs-list" aria-label="מסמכים בתיקייה"></ul>
+        </aside>
         <div id="doc-view" class="doc-view"><p class="empty">בחרו מסמך מהרשימה.</p></div>
       </div>
     </section>
