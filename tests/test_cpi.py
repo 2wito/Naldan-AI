@@ -95,3 +95,38 @@ def test_api_down_is_a_clear_error(monkeypatch):
 
 def test_result_is_json_serializable(fake_cbs):
     json.dumps(cpi.index_amount(7800, "2026-01-01"), ensure_ascii=False)
+
+
+# --- grounding: the agent may only link values it read in the documents --------------------
+LEASE_TEXT = ['דמי השכירות החודשיים הם 7,800 ש"ח.', "תקופת השכירות היא 12 חודשים, החל מ-1 בינואר 2026."]
+
+
+@pytest.mark.parametrize("amount,base,missing", [
+    (7800, "2026-01-01", []),
+    (7800.0, "2026-01-01", []),
+    (7800, "2023-01-01", ["התאריך 2023-01-01"]),   # a date the model filled in itself
+    (7200, "2026-01-01", ["הסכום 7200"]),           # the rent of another lease
+    (780, "2026-01-01", ["הסכום 780"]),             # a prefix of a real number is not a match
+])
+def test_grounding(amount, base, missing):
+    from app.agent import _grounded
+    assert _grounded(amount, base, LEASE_TEXT) == missing
+
+
+def test_grounding_date_formats():
+    from app.agent import _grounded
+    assert _grounded(2850, "2026-03-01", ["monthly rent of $2,850.00", "begins on March 1, 2026"]) == []
+    assert _grounded(7450, "2027-08-01", ['שכר הדירה 7,450 ש"ח', "מיום 01/08/2027"]) == []
+    assert _grounded(7450, "2027-08-01", ['שכר הדירה 7,450 ש"ח', "מיום 1.8.2027"]) == []
+
+
+def test_index_tool_refuses_ungrounded_values_without_calling_cbs(monkeypatch):
+    from app.agent import tool_index_amount
+
+    def boom():
+        raise AssertionError("CBS must not be called for ungrounded values")
+    monkeypatch.setattr(cpi, "_client", boom)
+    ctx = {"evidence": LEASE_TEXT, "used_cpi": False}
+    out, detail = tool_index_amount({"amount": 7800, "base_date": "2023-01-01", "to_date": None}, ctx)
+    assert detail["grounding"] == {"ok": False, "missing": ["התאריך 2023-01-01"]}
+    assert "search_documents" in json.loads(out)["error"] and ctx["used_cpi"] is False

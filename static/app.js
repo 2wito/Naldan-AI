@@ -464,7 +464,10 @@ function renderStep(s) {
         <tr><th>סכום מוצמד</th><td><b>${num(fmt.int(r.indexed_amount))}</b></td></tr>
       </tbody></table>
       <div class="step-meta">${esc(r.rule)}</div>`
+      : s.grounding && !s.grounding.ok
+      ? `<div class="step-meta"><span class="tag danger">בדיקת עיגון נכשלה</span> ${esc(s.grounding.missing.join(", "))} לא מופיע בטקסט שנשלף, אז השרת לא חישב והחזיר למודל הוראה לחפש.</div>`
       : `<div class="step-meta">שגיאה: ${esc(s.error || "")}</div>`;
+    if (r) extra = `<div class="step-meta"><span class="tag good">בדיקת עיגון עברה</span> הסכום ותאריך הבסיס מופיעים בטקסט שנשלף.</div>` + extra;
   } else if (s.name === "query_deals") {
     extra = `<div class="step-meta">SQL פרמטרי בתוך טרנזקציית READ ONLY. המודל מספק רק ערכים, לא SQL.</div>
       <pre>${esc(s.sql || "")}\n\nparams = ${esc(JSON.stringify(s.params))}\nresult = ${esc(JSON.stringify(s.result))}</pre>`;

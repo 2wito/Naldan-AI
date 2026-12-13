@@ -4,6 +4,7 @@ Every step is recorded in `trace`, which the UI shows in the Under the Hood pane
 """
 import html
 import json
+import re
 import time
 
 from app import cpi, db, llm, retrieval
@@ -29,7 +30,7 @@ SYSTEM_PROMPT_FULL = """אתה עוזר מקצועי לחברת נדל"ן. את�
 6. ענה בשפה של השאלה (עברית או אנגלית), בקצרה ובמדויק. המסמכים יכולים להיות בשפה אחרת מהשאלה: חפש גם במונחים בשפת המסמך.
 7. לשאלות על נתונים של חוזים שהועלו (שכר דירה, פיקדון, תאריכים, צדדים, חיות מחמד) העדף את get_document_fields. יש לו שדות רק לקבצים שהועלו; למסמכי הדוגמה (למשל אחוזה 120, כפר סבא) חפש עם search_documents. אל תמציא doc_id: השתמש רק במזהה שראית בתוצאות. לחישובים על כמה מסמכים (ממוצע, השוואה) חשב רק מהערכים שהכלי החזיר, ופרט על אילו מסמכים החישוב מבוסס.
 8. שדה שמסומן verified=false לא נמצא בטקסט המקורי: אם אתה משתמש בו, ציין שהוא לא מאומת.
-9. לשאלות על הצמדה למדד ("כמה משלמים היום", "אחרי הצמדה"): קודם מצא בחוזה את הסכום, אם הוא צמוד למדד, ואת תאריך הבסיס (תאריך החתימה; אם אינו מופיע, תאריך תחילת השכירות, וציין שזו הנחה). אז קרא ל-index_amount. לתוצאת החישוב צטט doc_id="cpi", section="index_amount", וציין שזה נתון חי מהלמ"ס. אם החוזה לא צמוד למדד, אמור זאת ואל תצמיד."""
+9. לשאלות על הצמדה למדד ("כמה משלמים היום", "אחרי הצמדה"): קודם חפש עם search_documents גם את סעיף דמי השכירות (הסכום ואם הוא צמוד) וגם את סעיף תקופת השכירות או החתימה (תאריך הבסיס). אל תשלים תאריך שלא קראת: השרת בודק שהסכום והתאריך מופיעים בטקסט שנשלף, ודוחה ערכים שלא. תאריך הבסיס הוא תאריך החתימה; אם אינו מופיע, תחילת השכירות, וציין שזו הנחה. אז קרא ל-index_amount. לתוצאת החישוב צטט doc_id="cpi", section="index_amount", וציין שזה נתון חי מהלמ"ס. אם החוזה לא צמוד למדד, אמור זאת ואל תצמיד."""
 
 SYSTEM_PROMPT_BASIC = "אתה עוזר לחברת נדל\"ן. ענה על השאלה בעזרת הכלים."
 
@@ -172,6 +173,7 @@ def tool_search_documents(args: dict, ctx: dict) -> tuple[str, dict]:
                 _add_pii(ctx["security"]["pii_masked"], counts)
         r["removed"] = removed
         ctx["retrieved"].add((r["doc_id"], str(r["section"])))
+        ctx.setdefault("evidence", []).append(content)
         # Escape the text so a document cannot fake a closing </document> tag.
         parts.append(
             f'<document doc_id="{r["doc_id"]}" section="{r["section"]}" title="{html.escape(r["title"])}">\n'
@@ -253,6 +255,7 @@ def tool_get_document_fields(args: dict, ctx: dict) -> tuple[str, dict]:
                 value, counts = mask_pii(value)
                 _add_pii(ctx["security"]["pii_masked"], counts)
             fields[key] = {"value": value, "quote": quote[:200], "verified": bool(item.get("verified"))}
+            ctx.setdefault("evidence", []).append(f"{value} {quote}")
         other = [{"name": o["name"], "value": o["value"], "verified": bool(o.get("verified"))} for o in f.get("other_fields") or []]
         docs.append({"doc_id": doc_id, "title": title, "collection": collection, "doc_type": doc_type,
                      "language": language, "tags": tags, "summary": summary, "fields": fields, "other_fields": other})
@@ -265,16 +268,58 @@ def tool_get_document_fields(args: dict, ctx: dict) -> tuple[str, dict]:
                     "ignored_doc_id": ignored, "db_ms": db_ms}
 
 
+HE_MONTH_NAMES = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
+EN_MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+                  "October", "November", "December"]
+
+
+def _date_forms(iso: str) -> list[str]:
+    """Ways a contract may write this date."""
+    try:
+        y, m, d = (int(x) for x in iso[:10].split("-"))
+    except ValueError:
+        return []
+    he, en = HE_MONTH_NAMES[m - 1], EN_MONTH_NAMES[m - 1]
+    forms = {f"{y:04d}-{m:02d}-{d:02d}", f"{d} ב{he} {y}", f"{d} {he} {y}", f"{d} {en} {y}", f"{en} {d}, {y}", f"{en} {d} {y}"}
+    for dd in {str(d), f"{d:02d}"}:
+        for mm in {str(m), f"{m:02d}"}:
+            forms |= {f"{dd}/{mm}/{y}", f"{dd}.{mm}.{y}", f"{dd}-{mm}-{y}"}
+    return sorted(forms)
+
+
+def _grounded(amount: float, base_date: str, evidence: list[str]) -> list[str]:
+    """What the model passed to index_amount but never saw in a retrieved passage or field."""
+    text = " ".join(evidence)
+    digits = re.sub(r"(?<=\d),(?=\d{3})", "", text)
+    missing = []
+    amount_txt = f"{amount:.2f}".rstrip("0").rstrip(".")
+    if not re.search(rf"(?<![\d.]){re.escape(amount_txt)}(?:\.0+)?(?![\d])", digits):
+        missing.append(f"הסכום {amount_txt}")
+    low = text.lower()
+    if not any(f.lower() in low for f in _date_forms(base_date)):
+        missing.append(f"התאריך {base_date}")
+    return missing
+
+
 def tool_index_amount(args: dict, ctx: dict) -> tuple[str, dict]:
     t = time.perf_counter()
     try:
         amount = float(args.get("amount"))
-        result = cpi.index_amount(amount, str(args.get("base_date", "")), args.get("to_date"))
+        base_date = str(args.get("base_date", ""))
+        missing = _grounded(amount, base_date, ctx.get("evidence", []))
+        if missing:
+            # Anti-hallucination for tool inputs: the model may only link values it read in the documents.
+            msg = (f"{' ו'.join(missing)} לא מופיע בטקסט שנשלף. חפש עם search_documents את סעיף דמי השכירות "
+                   "ואת סעיף תקופת השכירות או תאריך החתימה, וקרא לכלי שוב עם הערכים שמופיעים שם.")
+            return json.dumps({"error": msg}, ensure_ascii=False), {
+                "error": msg, "grounding": {"ok": False, "missing": missing}, "api_ms": (time.perf_counter() - t) * 1000}
+        result = cpi.index_amount(amount, base_date, args.get("to_date"))
     except (cpi.CpiError, TypeError, ValueError) as e:
         msg = str(e) if isinstance(e, cpi.CpiError) else "הסכום להצמדה חייב להיות מספר."
         return json.dumps({"error": msg}, ensure_ascii=False), {"error": msg, "api_ms": (time.perf_counter() - t) * 1000}
     ctx["used_cpi"] = True
-    return json.dumps(result, ensure_ascii=False), {"result": result, "api_ms": (time.perf_counter() - t) * 1000}
+    return json.dumps(result, ensure_ascii=False), {"result": result, "grounding": {"ok": True, "missing": []},
+                                                    "api_ms": (time.perf_counter() - t) * 1000}
 
 
 TOOL_FUNCS = {
@@ -283,6 +328,18 @@ TOOL_FUNCS = {
     "get_document_fields": tool_get_document_fields,
     "index_amount": tool_index_amount,
 }
+
+
+def _found_something(detail: dict) -> bool:
+    if detail.get("error"):
+        return False
+    if "documents" in detail:
+        return bool(detail["documents"])
+    if "results" in detail:
+        return bool(detail["results"])
+    if "result" in detail and isinstance(detail["result"], dict) and "count" in detail["result"]:
+        return detail["result"]["count"] > 0
+    return True
 
 
 def _is_english(text: str) -> bool:
@@ -338,7 +395,7 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
         "citation_check": None,
     }
     ctx = {"mode": mode, "top_k": top_k, "defenses": defenses, "security": trace["security"], "retrieved": set(),
-           "used_deals": False, "used_cpi": False, "field_docs": set(), "collection": collection, "doc_id": doc_id,
+           "used_deals": False, "used_cpi": False, "field_docs": set(), "evidence": [], "collection": collection, "doc_id": doc_id,
            "english": _is_english(question)}
     lat = {"embedding_ms": 0.0, "db_ms": 0.0, "llm_ms": 0.0, "tools_ms": 0.0}
     tok = {"input": 0, "output": 0, "embedding": 0}
@@ -366,9 +423,11 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
     ]
     final = None
     estimated = False
+    came_back_empty = False
     for step in range(1, MAX_STEPS + 1):
         tools = TOOLS if step < MAX_STEPS else None  # last step: force an answer
-        require_tool = step == 1  # always retrieve before answering
+        # Always retrieve before answering, and try again when every tool of the last round came back empty.
+        require_tool = step == 1 or (came_back_empty and tools is not None)
         t = time.perf_counter()
         try:
             resp = llm.chat(messages, tools, ANSWER_FORMAT, temperature, require_tool=require_tool)
@@ -412,6 +471,7 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
                 for c in resp["tool_calls"]
             ],
         })
+        outcomes = []
         for call in resp["tool_calls"]:
             args = json.loads(call["arguments"])
             t = time.perf_counter()
@@ -425,6 +485,8 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
             tok["embedding"] += detail.get("embedding_tokens", 0)
             trace["steps"].append({"type": "tool", "name": call["name"], "arguments": args, "latency_ms": round(ms, 1), **detail})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
+            outcomes.append(_found_something(detail))
+        came_back_empty = not any(outcomes)
 
     answer = _parse_answer(final, ctx["english"])
     _check_citations(answer, ctx, trace)
