@@ -23,13 +23,13 @@ class Settings:
     azure_endpoint: str = os.getenv("AZURE_OPENAI_ENDPOINT", "").strip()
     azure_api_key: str = os.getenv("AZURE_OPENAI_API_KEY", "").strip()
     azure_api_version: str = os.getenv("AZURE_OPENAI_API_VERSION", "2024-10-21")
-    chat_deployment: str = os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4o-mini")
+    chat_deployment: str = os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4.1-mini")
     embedding_deployment: str = os.getenv(
         "AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "text-embedding-3-small"
     )
     # USD per 1M tokens. Estimates only: verify against Azure pricing.
-    price_chat_input: float = _float("PRICE_CHAT_INPUT_PER_M", 0.15)
-    price_chat_output: float = _float("PRICE_CHAT_OUTPUT_PER_M", 0.60)
+    price_chat_input: float = _float("PRICE_CHAT_INPUT_PER_M", 0.40)
+    price_chat_output: float = _float("PRICE_CHAT_OUTPUT_PER_M", 1.60)
     price_embedding: float = _float("PRICE_EMBEDDING_PER_M", 0.02)
     require_auth: bool = os.getenv("REQUIRE_AUTH", "false").lower() == "true"
 

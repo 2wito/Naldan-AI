@@ -10,7 +10,8 @@
 
   VERIFY BEFORE RUNNING (these change over time):
     - Model availability in the region:  az cognitiveservices model list -l <region> -o table
-    - Model versions and deployment SKUs below (gpt-4o-mini / text-embedding-3-small)
+    - Model versions, deployment SKUs and quota below (gpt-4.1-mini / text-embedding-3-small)
+  Safe to re-run: existing resources in the group are detected and reused.
     - Prices in the Azure Pricing Calculator
 
 .EXAMPLE
@@ -18,31 +19,53 @@
 #>
 param(
   [string]$ResourceGroup = "rg-nadlan-copilot",
-  [string]$Location = "swedencentral",
-  [string]$Suffix = (-join ((97..122) + (48..57) | Get-Random -Count 6 | ForEach-Object { [char]$_ })),
+  [string]$Location = "swedencentral",       # resource group + Azure OpenAI
+  # PostgreSQL + App Service region (kept together: the app queries the DB often).
+  # Empty = same as -Location. Use another region if Postgres reports
+  # RegionalAllocationFailed (no capacity), e.g. -DataLocation northeurope.
+  [string]$DataLocation = "",
+  # App Service plan SKU. Free Trial subscriptions often have 0 quota for B1;
+  # F1 (Free) works for a demo: sleeps when idle, 60 CPU-minutes/day.
+  # Upgrade later: az appservice plan update -n <plan> -g <rg> --sku B1
+  [ValidateSet("F1", "B1", "B2", "S1", "P0V3")]
+  [string]$AppSku = "B1",
+  # Empty = reuse the resources already in the resource group, or generate a new suffix.
+  [string]$Suffix = "",
 
-  # Model settings: verify versions/SKUs for your region before running.
-  [string]$ChatModel = "gpt-4o-mini",
-  [string]$ChatModelVersion = "2024-07-18",
+  # Model settings: verify versions/SKUs/quota for your region before running:
+  #   az cognitiveservices usage list -l <region> -o table
+  # gpt-4o-mini 2024-07-18 can no longer be deployed (deprecated 31/03/2026).
+  # gpt-4.1-mini: supports temperature, tools and strict structured outputs.
+  # GlobalStandard = Azure may process requests in any region; in production
+  # prefer Standard / DataZoneStandard for data residency (quota permitting).
+  [string]$ChatModel = "gpt-4.1-mini",
+  [string]$ChatModelVersion = "2025-04-14",
   [string]$ChatSku = "GlobalStandard",
   [int]$ChatCapacity = 10,            # thousands of tokens per minute
+  # USD per 1M tokens for the chat model (estimates: verify on the Azure pricing page)
+  [double]$PriceChatInput = 0.40,
+  [double]$PriceChatOutput = 1.60,
   [string]$EmbeddingModel = "text-embedding-3-small",
   [string]$EmbeddingModelVersion = "1",
-  [string]$EmbeddingSku = "Standard",
+  [string]$EmbeddingSku = "GlobalStandard",  # swedencentral offers only GlobalStandard/DataZoneStandard
   [int]$EmbeddingCapacity = 10
 )
 
 $ErrorActionPreference = "Stop"
+# Make a failing `az` call stop the script (PowerShell 7.3+). Without this,
+# native command failures are ignored and the script would keep going.
+$PSNativeCommandUseErrorActionPreference = $true
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-
-$OpenAIName = "aoai-nadlan-$Suffix"
-$PgName     = "pg-nadlan-$Suffix"
-$AppName    = "app-nadlan-$Suffix"
-$PlanName   = "plan-nadlan-$Suffix"
-$PgAdmin    = "nadlanadmin"
-$DbName     = "nadlan"
+$PgAdmin  = "nadlanadmin"
+$DbName   = "nadlan"
 
 function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
+function Skip($msg) { Write-Host "    already exists, reusing: $msg" -ForegroundColor DarkGray }
+
+# True if the `az ... show` command succeeds (resource exists).
+function Test-AzExists([scriptblock]$Show) {
+  try { & $Show 2>$null | Out-Null; return $true } catch { return $false }
+}
 
 function New-Password {
   # Alphanumeric only (safe inside a connection URL), with upper, lower and digits.
@@ -55,32 +78,69 @@ function New-Password {
 
 # --- 0. Preconditions --------------------------------------------------------
 Step "Checking Azure CLI login"
-$account = az account show --query "{name:name, id:id}" -o json | ConvertFrom-Json
-if (-not $account) { throw "Run 'az login' first." }
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw "Run this with PowerShell 7 (pwsh), not Windows PowerShell 5." }
+if (-not (Get-Command az -ErrorAction SilentlyContinue)) { throw "Azure CLI not found. Install: winget install -e --id Microsoft.AzureCLI" }
+$account = $null
+try { $account = az account show --query "{name:name, id:id}" -o json | ConvertFrom-Json } catch { }
+if (-not $account) { throw "Not logged in. Run 'az login' first." }
+
+# Re-running? Reuse the suffix of the resources already in the group, so the
+# script continues where it stopped instead of creating duplicates.
+if (-not $Suffix -and (az group exists --name $ResourceGroup) -eq "true") {
+  $existing = az cognitiveservices account list --resource-group $ResourceGroup `
+    --query "[?starts_with(name, 'aoai-nadlan-')].name | [0]" -o tsv
+  if ($existing) { $Suffix = $existing.Substring("aoai-nadlan-".Length) }
+}
+if (-not $Suffix) { $Suffix = -join ((97..122) + (48..57) | Get-Random -Count 6 | ForEach-Object { [char]$_ }) }
+
+if (-not $DataLocation) { $DataLocation = $Location }
+
+$OpenAIName = "aoai-nadlan-$Suffix"
+# Region in the name when the DB is elsewhere: a failed create in one region keeps
+# the plain name reserved there for a while (InvalidResourceLocation).
+$PgName     = if ($DataLocation -eq $Location) { "pg-nadlan-$Suffix" } else { "pg-nadlan-$Suffix-$DataLocation" }
+$AppName    = "app-nadlan-$Suffix"
+$PlanName   = "plan-nadlan-$Suffix"
+
 Write-Host "Subscription: $($account.name)"
-Write-Host "Resources: $ResourceGroup / $OpenAIName / $PgName / $AppName in $Location"
+Write-Host "Resources: $ResourceGroup + $OpenAIName in $Location; $PgName + $AppName in $DataLocation"
 $answer = Read-Host "This creates billable resources. Continue? (yes/no)"
 if ($answer -ne "yes") { Write-Host "Aborted."; exit 1 }
 
-# --- 1. Resource group -------------------------------------------------------
+# --- 1. Providers + resource group --------------------------------------------
+Step "Registering resource providers (no-op if already registered)"
+foreach ($ns in "Microsoft.CognitiveServices", "Microsoft.DBforPostgreSQL", "Microsoft.Web") {
+  az provider register --namespace $ns --wait --output none
+}
+
 Step "Resource group"
 az group create --name $ResourceGroup --location $Location --output none
 
 # --- 2. Azure OpenAI + deployments ------------------------------------------
 Step "Azure OpenAI account"
-az cognitiveservices account create `
-  --name $OpenAIName --resource-group $ResourceGroup --location $Location `
-  --kind OpenAI --sku S0 --custom-domain $OpenAIName --yes --output none
+if (Test-AzExists { az cognitiveservices account show --name $OpenAIName --resource-group $ResourceGroup }) {
+  Skip $OpenAIName
+} else {
+  az cognitiveservices account create `
+    --name $OpenAIName --resource-group $ResourceGroup --location $Location `
+    --kind OpenAI --sku S0 --custom-domain $OpenAIName --yes --output none
+}
 
-Step "Model deployments (verify versions/SKUs if this fails)"
-az cognitiveservices account deployment create `
-  --name $OpenAIName --resource-group $ResourceGroup `
-  --deployment-name $ChatModel --model-name $ChatModel --model-version $ChatModelVersion `
-  --model-format OpenAI --sku-name $ChatSku --sku-capacity $ChatCapacity --output none
-az cognitiveservices account deployment create `
-  --name $OpenAIName --resource-group $ResourceGroup `
-  --deployment-name $EmbeddingModel --model-name $EmbeddingModel --model-version $EmbeddingModelVersion `
-  --model-format OpenAI --sku-name $EmbeddingSku --sku-capacity $EmbeddingCapacity --output none
+Step "Model deployments (verify versions/SKUs/quota if this fails)"
+$deployments = @(
+  @{ Name = $ChatModel; Version = $ChatModelVersion; Sku = $ChatSku; Capacity = $ChatCapacity },
+  @{ Name = $EmbeddingModel; Version = $EmbeddingModelVersion; Sku = $EmbeddingSku; Capacity = $EmbeddingCapacity }
+)
+foreach ($d in $deployments) {
+  if (Test-AzExists { az cognitiveservices account deployment show --name $OpenAIName --resource-group $ResourceGroup --deployment-name $d.Name }) {
+    Skip $d.Name
+    continue
+  }
+  az cognitiveservices account deployment create `
+    --name $OpenAIName --resource-group $ResourceGroup `
+    --deployment-name $d.Name --model-name $d.Name --model-version $d.Version `
+    --model-format OpenAI --sku-name $d.Sku --sku-capacity $d.Capacity --output none
+}
 
 $OpenAIEndpoint = az cognitiveservices account show --name $OpenAIName --resource-group $ResourceGroup --query "properties.endpoint" -o tsv
 $OpenAIKey      = az cognitiveservices account keys list --name $OpenAIName --resource-group $ResourceGroup --query "key1" -o tsv
@@ -90,11 +150,28 @@ Step "PostgreSQL Flexible Server (Burstable B1ms, PG 16) - takes several minutes
 $PgPassword = New-Password
 # --public-access 0.0.0.0 = allow connections from Azure services only (no internet IPs).
 # For production use VNet integration / private endpoint instead.
-az postgres flexible-server create `
-  --name $PgName --resource-group $ResourceGroup --location $Location `
-  --tier Burstable --sku-name Standard_B1ms --storage-size 32 --version 16 `
-  --admin-user $PgAdmin --admin-password $PgPassword `
-  --public-access 0.0.0.0 --database-name $DbName --yes --output none
+if (Test-AzExists { az postgres flexible-server show --name $PgName --resource-group $ResourceGroup }) {
+  # We never stored the old password, so set a new one (it goes only into app settings).
+  Skip "$PgName (resetting admin password)"
+  az postgres flexible-server update --name $PgName --resource-group $ResourceGroup `
+    --admin-password $PgPassword --output none
+} else {
+  az postgres flexible-server create `
+    --name $PgName --resource-group $ResourceGroup --location $DataLocation `
+    --tier Burstable --sku-name Standard_B1ms --storage-size 32 --version 16 `
+    --admin-user $PgAdmin --admin-password $PgPassword `
+    --public-access 0.0.0.0 --yes --output none
+}
+
+Step "Database '$DbName'"
+# Newer az CLI versions accept --database-name on create only for elastic clusters,
+# so the database is created separately.
+if (Test-AzExists { az postgres flexible-server db show --resource-group $ResourceGroup --server-name $PgName --name $DbName }) {
+  Skip $DbName
+} else {
+  az postgres flexible-server db create --resource-group $ResourceGroup --server-name $PgName `
+    --name $DbName --output none
+}
 
 Step "Allow-list the pgvector extension"
 az postgres flexible-server parameter set `
@@ -103,28 +180,32 @@ az postgres flexible-server parameter set `
 
 $DatabaseUrl = "postgresql://${PgAdmin}:${PgPassword}@${PgName}.postgres.database.azure.com:5432/${DbName}?sslmode=require"
 
-# --- 4. App Service (code deploy with az webapp up) -------------------------
-Step "Staging a clean copy of the code (no .venv, .env, tests)"
-$Stage = Join-Path ([System.IO.Path]::GetTempPath()) "nadlan-deploy-$Suffix"
-if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
-New-Item -ItemType Directory $Stage | Out-Null
-foreach ($item in @("app", "static", "data", "requirements.txt")) {
-  Copy-Item (Join-Path $RepoRoot $item) -Destination $Stage -Recurse
+# --- 4. App Service: plan + web app + zip deploy -----------------------------
+# (`az webapp up` is retired in current az CLI versions; this is the supported flow.)
+Step "App Service plan (Linux $AppSku)"
+if (Test-AzExists { az appservice plan show --name $PlanName --resource-group $ResourceGroup }) {
+  Skip $PlanName
+} else {
+  az appservice plan create --name $PlanName --resource-group $ResourceGroup `
+    --location $DataLocation --sku $AppSku --is-linux --output none
 }
+# F1 has 1 GB RAM and a daily CPU budget: one worker is enough for a demo.
+$Workers = if ($AppSku -eq "F1") { 1 } else { 2 }
 
-Step "App Service B1, Python 3.12 (az webapp up)"
-Push-Location $Stage
-try {
-  az webapp up --name $AppName --resource-group $ResourceGroup --plan $PlanName `
-    --location $Location --sku B1 --runtime "PYTHON:3.12" --output none
-} finally {
-  Pop-Location
+Step "Web app (Python 3.12)"
+if (Test-AzExists { az webapp show --name $AppName --resource-group $ResourceGroup }) {
+  Skip $AppName
+} else {
+  az webapp create --name $AppName --resource-group $ResourceGroup --plan $PlanName `
+    --runtime "PYTHON:3.12" --output none
 }
 
 Step "Startup command and app settings (values are not printed)"
 az webapp config set --name $AppName --resource-group $ResourceGroup `
-  --startup-file "gunicorn -w 2 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app.main:app" `
-  --output none
+  --startup-file "gunicorn -w $Workers -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app.main:app" `
+  --always-on false --output none
+# SCM_DO_BUILD_DURING_DEPLOYMENT: App Service runs `pip install -r requirements.txt` on deploy.
+# REQUIRE_AUTH is not set here, so re-running never switches auth off once you enabled it.
 az webapp config appsettings set --name $AppName --resource-group $ResourceGroup --output none --settings `
   "SCM_DO_BUILD_DURING_DEPLOYMENT=true" `
   "DATABASE_URL=$DatabaseUrl" `
@@ -133,11 +214,29 @@ az webapp config appsettings set --name $AppName --resource-group $ResourceGroup
   "AZURE_OPENAI_API_VERSION=2024-10-21" `
   "AZURE_OPENAI_CHAT_DEPLOYMENT=$ChatModel" `
   "AZURE_OPENAI_EMBEDDING_DEPLOYMENT=$EmbeddingModel" `
-  "REQUIRE_AUTH=false"
-az webapp config set --name $AppName --resource-group $ResourceGroup --always-on false --output none
-az webapp restart --name $AppName --resource-group $ResourceGroup --output none
+  "PRICE_CHAT_INPUT_PER_M=$PriceChatInput" `
+  "PRICE_CHAT_OUTPUT_PER_M=$PriceChatOutput"
+
+Step "Packaging the code (app, static, data, requirements.txt only)"
+$Stage = Join-Path ([System.IO.Path]::GetTempPath()) "nadlan-deploy-$Suffix"
+$Zip = "$Stage.zip"
+if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
+if (Test-Path $Zip) { Remove-Item $Zip -Force }
+New-Item -ItemType Directory $Stage | Out-Null
+foreach ($item in @("app", "static", "data", "requirements.txt")) {
+  Copy-Item (Join-Path $RepoRoot $item) -Destination $Stage -Recurse
+}
+Get-ChildItem $Stage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+# .NET's ZipFile writes forward-slash paths, which Linux App Service needs.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($Stage, $Zip)
+
+Step "Deploying the code (App Service installs requirements: a few minutes)"
+az webapp deploy --name $AppName --resource-group $ResourceGroup `
+  --src-path $Zip --type zip --track-status false --output none
 
 Remove-Item $Stage -Recurse -Force
+Remove-Item $Zip -Force
 $PgPassword = $null; $OpenAIKey = $null; $DatabaseUrl = $null
 
 $Url = "https://$AppName.azurewebsites.net"

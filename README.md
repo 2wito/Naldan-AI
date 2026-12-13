@@ -26,7 +26,7 @@ flowchart LR
 
 - **Backend:** Python + FastAPI, אותה אפליקציה מגישה את ה-API ואת ה-frontend הסטטי.
 - **DB:** PostgreSQL 16 עם `vector`. מקומית ב-Docker (פורט 5433), בענן Azure Database for PostgreSQL Flexible Server.
-- **LLM:** Azure OpenAI (`gpt-4o-mini`, `text-embedding-3-small`) דרך `AzureOpenAI`. בלי מפתחות המערכת רצה במלואה עם ספק **Mock** (ראו למטה).
+- **LLM:** Azure OpenAI (`gpt-4.1-mini`, `text-embedding-3-small`) דרך `AzureOpenAI`. בלי מפתחות המערכת רצה במלואה עם ספק **Mock** (ראו למטה).
 - **Auth:** App Service Authentication (Easy Auth). האפליקציה קוראת את `X-MS-CLIENT-PRINCIPAL-NAME`, ועם `REQUIRE_AUTH=true` ה-API מחזיר 401 בלי ה-header.
 
 ## מושג ← איפה רואים אותו
@@ -93,9 +93,20 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 
 מה הוא עושה:
 1. Resource group באזור אחד (ברירת מחדל `swedencentral`; **לאמת זמינות מודלים**: `az cognitiveservices model list -l <region> -o table`).
-2. Azure OpenAI עם 2 deployments: `gpt-4o-mini` ו-`text-embedding-3-small`. **גרסאות המודל וה-SKU מוגדרות כפרמטרים ויש לאמת אותן.**
-3. PostgreSQL Flexible Server, Burstable B1ms, PG 16, עם `azure.extensions=VECTOR` ו-DB בשם `nadlan`. הסיסמה נוצרת אקראית בסקריפט ולא מודפסת.
-4. App Service B1 עם Python 3.12, דרך `az webapp up` מעותק נקי של הקוד (בלי `.venv`, `.env`, בדיקות), startup של gunicorn עם uvicorn worker, ו-app settings. המפתחות נשלפים עם `az` ונכתבים ישר ל-settings, בלי הדפסה.
+2. Azure OpenAI עם 2 deployments: `gpt-4.1-mini` ו-`text-embedding-3-small` (שניהם GlobalStandard). **גרסאות המודל, ה-SKU והמכסה מוגדרים כפרמטרים ויש לאמת אותם** (`az cognitiveservices usage list -l <region> -o table`). `gpt-4o-mini 2024-07-18` כבר לא ניתן לפריסה חדשה, ובמנוי Free Trial המכסה ל-GlobalStandard של gpt-4.1-mini קיימת.
+3. PostgreSQL Flexible Server, Burstable B1ms, PG 16, עם `azure.extensions=VECTOR`, ו-DB בשם `nadlan` שנוצר בפקודה נפרדת. הסיסמה נוצרת אקראית בסקריפט ולא מודפסת.
+4. App Service B1 עם Python 3.12: `appservice plan create`, `webapp create`, ו-`webapp deploy` של zip נקי של הקוד (בלי `.venv`, `.env`, בדיקות). App Service מתקין את `requirements.txt` בזמן הדיפלוי. ה-startup הוא gunicorn עם uvicorn worker. המפתחות נשלפים עם `az` ונכתבים ישר ל-settings, בלי הדפסה. (`az webapp up` הוצא משימוש בגרסאות החדשות של ה-CLI.)
+
+**הרצה חוזרת בטוחה:** הסקריפט מזהה משאבים שכבר קיימים בקבוצה וממשיך מהמקום שבו עצר. אחרי שינוי קוד, הרצה חוזרת רק מעלה את הקוד מחדש.
+
+### במנוי Free Trial (מה שקרה בפועל בדיפלוי של הפרויקט)
+- **PostgreSQL:** ב-swedencentral התקבל `RegionalAllocationFailed` (אין קיבולת ל-B1ms). פתרון: `-DataLocation northeurope`, שמציב את ה-DB באזור אחר. כשה-DB באזור אחר, שם השרת כולל את האזור, כי ניסיון שנכשל משאיר את השם תפוס באזור המקורי לזמן מה.
+- **App Service:** המכסה ל-B1 ול-F1 ב-northeurope הייתה 0. ב-swedencentral היה מקום ל-F1 (חינם). אפשר ליצור את ה-plan מראש באזור שעובד, והסקריפט ישתמש בו:
+  ```powershell
+  az appservice plan create -n plan-nadlan-<suffix> -g rg-nadlan-copilot -l swedencentral --sku F1 --is-linux
+  ```
+- הפקודה שהצליחה בסוף: `./deploy/azure-deploy.ps1 -DataLocation northeurope -AppSku F1`.
+- **F1:** חינם, אבל נרדם אחרי כ-20 דקות בלי שימוש (הבקשה הראשונה אחר כך איטית), ויש מגבלה של 60 דקות CPU ביום. מספיק לדמו. לשדרוג: `az appservice plan update -n <plan> -g rg-nadlan-copilot --sku B1`.
 
 ### אחרי הדיפלוי
 - **Authentication:** בפורטל, App Service ← Authentication ← Add identity provider (Microsoft או Google). אחר כך:
@@ -112,7 +123,7 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 |---|---|---|
 | App Service | B1 Linux | כ-$13 |
 | PostgreSQL Flexible Server | B1ms + 32GB | כ-$15–20 (פחות כשהשרת עצור) |
-| Azure OpenAI | gpt-4o-mini + embeddings, לפי שימוש | סנטים בודדים לעשרות שאלות בדמו |
+| Azure OpenAI | gpt-4.1-mini + embeddings, לפי שימוש | סנטים בודדים לעשרות שאלות בדמו |
 
 המחירים משתנים לפי אזור וזמן. **לבדוק ב-[Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/)**. גם מחירי הטוקנים ב-`.env.example` הם הערכה שיש לאמת.
 
