@@ -14,7 +14,7 @@ flowchart LR
     U[דפדפן<br/>HTML + JS וניל, RTL] -->|/api/chat| API[FastAPI<br/>app/main.py]
     API --> SEC{הגנות<br/>security.py}
     SEC -->|injection בקלט| BLOCK[נחסם בלי LLM]
-    SEC --> AG[לולאת סוכן<br/>agent.py, עד 4 צעדים]
+    SEC --> AG[לולאת סוכן<br/>agent.py, עד 6 צעדים]
     AG <-->|tools + json_schema strict| LLM[Azure OpenAI<br/>או Mock]
     AG -->|search_documents| RET[retrieval.py<br/>vector / keyword / hybrid RRF]
     AG -->|query_deals<br/>SQL פרמטרי, READ ONLY| PG

@@ -13,7 +13,7 @@ from app.hebrew import analyze_query
 from app.security import detect_injection, mask_pii
 from app.tokens import chat_cost, embedding_cost
 
-MAX_STEPS = 4
+MAX_STEPS = 6  # room for one rejected tool call (grounding) and a second search
 NOT_FOUND = "לא מצאתי מידע על כך במסמכים"
 NOT_FOUND_EN = "I could not find this in the documents"
 MAX_FIELD_DOCS = 30
