@@ -79,21 +79,37 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # Keep the app's run settings in step with the prebuilt package (idempotent).
+      # Keep the app's run settings in step with the prebuilt package. Only write when they
+      # differ: every write restarts the deploy service (Kudu), and a deploy sent during
+      # that restart fails with 502 and runs with the old settings.
       - name: Configure startup
         run: |
-          az webapp config appsettings set --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
-            --settings SCM_DO_BUILD_DURING_DEPLOYMENT=false PYTHONPATH=/home/site/wwwroot/.python_packages \
-            --output none
-          az webapp config set --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
-            --startup-file "python -m gunicorn -w 1 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app.main:app" \
-            --output none
+          APP=(--name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP")
+          STARTUP="python -m gunicorn -w 1 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app.main:app"
+          changed=0
+          build=$(az webapp config appsettings list "${APP[@]}" --query "[?name=='SCM_DO_BUILD_DURING_DEPLOYMENT'].value | [0]" -o tsv)
+          pypath=$(az webapp config appsettings list "${APP[@]}" --query "[?name=='PYTHONPATH'].value | [0]" -o tsv)
+          if [ "$build" != "false" ] || [ "$pypath" != "/home/site/wwwroot/.python_packages" ]; then
+            az webapp config appsettings set "${APP[@]}" --output none \
+              --settings SCM_DO_BUILD_DURING_DEPLOYMENT=false PYTHONPATH=/home/site/wwwroot/.python_packages
+            changed=1
+          fi
+          if [ "$(az webapp config show "${APP[@]}" --query appCommandLine -o tsv)" != "$STARTUP" ]; then
+            az webapp config set "${APP[@]}" --startup-file "$STARTUP" --output none
+            changed=1
+          fi
+          if [ "$changed" = 1 ]; then echo "settings changed: waiting for Kudu to restart"; sleep 90; else echo "settings already up to date"; fi
 
       # --clean removes files of earlier deploys (e.g. a half-finished server-side build).
+      # One retry: the free tier's deploy service sometimes answers 502 while waking up.
       - name: Deploy
         run: |
-          az webapp deploy --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
-            --src-path app.zip --type zip --clean true --track-status false
+          for attempt in 1 2; do
+            if az webapp deploy --name "$AZURE_WEBAPP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+                 --src-path app.zip --type zip --clean true --track-status false; then exit 0; fi
+            echo "deploy attempt $attempt failed"; sleep 60
+          done
+          exit 1
 
       - name: Wait for health
         run: |
