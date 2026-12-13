@@ -68,6 +68,10 @@ def embedding_signature() -> str:
 #   {"content": str|None, "tool_calls": [{"id","name","arguments"}], "usage": {"input","output"}, "estimated": bool}
 
 
+class ContentFiltered(Exception):
+    """Azure's own content filter (e.g. Prompt Shields) refused the request: a platform-level defense layer."""
+
+
 def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, temperature: float,
          require_tool: bool = False) -> dict:
     if settings.provider == "mock":
@@ -86,7 +90,14 @@ def chat(messages: list[dict], tools: list[dict] | None, response_format: dict, 
         kwargs["parallel_tool_calls"] = False  # required for strict structured outputs
         if require_tool:
             kwargs["tool_choice"] = "required"  # no answering from memory before retrieving
-    resp = azure_client().chat.completions.create(**kwargs)
+    import openai
+
+    try:
+        resp = azure_client().chat.completions.create(**kwargs)
+    except openai.BadRequestError as e:
+        if getattr(e, "code", None) == "content_filter" or "content_filter" in str(e):
+            raise ContentFiltered(str(e)[:300]) from e
+        raise
     msg = resp.choices[0].message
     return {
         "content": msg.content,

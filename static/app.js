@@ -344,6 +344,7 @@ function renderHood(t) {
   parts.push(`<section><h3>אבטחה ואמינות</h3><ul class="sec-list">
     ${!t.defenses ? '<li class="bad">ההגנות כבויות: קטעים עוברים כמו שהם, בלי מיסוך ועם system prompt בסיסי.</li>' : ""}
     <li class="${sec.input_flagged.length ? "bad" : "good"}">קלט המשתמש: ${sec.input_flagged.length ? `זוהה injection (${sec.input_flagged.map(esc).join(", ")}). הבקשה נחסמה בלי קריאה למודל.` : t.defenses ? "נקי" : "לא נבדק"}</li>
+    ${sec.azure_content_filter ? `<li class="bad">מסנן התוכן של Azure (Prompt Shields) חסם את הבקשה. זו שכבת הגנה של הפלטפורמה, גם כשההגנות שלנו כבויות.</li>` : ""}
     <li class="${sec.removed_chunks.length ? "bad" : ""}">קטעים שהוסרו: ${sec.removed_chunks.length ? sec.removed_chunks.map(esc).join(", ") : "אין"}</li>
     <li>PII שמוסך בקלט למודל: ${piiIn || "אין"}</li>
     <li>PII שמוסך בפלט: ${piiOut || "אין"}</li>

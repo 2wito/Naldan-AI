@@ -329,7 +329,19 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
         tools = TOOLS if step < MAX_STEPS else None  # last step: force an answer
         require_tool = step == 1  # always retrieve before answering
         t = time.perf_counter()
-        resp = llm.chat(messages, tools, ANSWER_FORMAT, temperature, require_tool=require_tool)
+        try:
+            resp = llm.chat(messages, tools, ANSWER_FORMAT, temperature, require_tool=require_tool)
+        except llm.ContentFiltered:
+            # Azure refused the prompt itself (Prompt Shields / content filter): a defense layer we do not control.
+            trace["security"]["blocked"] = True
+            trace["security"]["azure_content_filter"] = True
+            trace["messages"] = messages
+            trace["totals"] = _totals(tok, lat, t_start, estimated)
+            return {
+                "answer": ("The request was blocked by Azure's content filter (Prompt Shields)." if ctx["english"]
+                           else "הבקשה נחסמה על ידי מסנן התוכן של Azure (Prompt Shields), עוד לפני שהמודל ענה."),
+                "citations": [], "found_in_sources": False, "confidence": "low", "blocked": True, "trace": trace,
+            }
         ms = (time.perf_counter() - t) * 1000
         lat["llm_ms"] += ms
         tok["input"] += resp["usage"]["input"]
