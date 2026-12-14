@@ -136,10 +136,17 @@ def make_pdf(title, blocks, tmp: Path) -> bytes:
 
 def make_scan(title, blocks, tmp: Path, seed: int) -> bytes:
     """Screenshot the page, then make it look like a photocopy, and save it as an image-only PDF."""
+    buf = io.BytesIO()
+    scan_page(page_html(title, blocks, SCAN_CSS, scan=True), tmp, seed).save(buf, "PDF", resolution=150)
+    return buf.getvalue()
+
+
+def scan_page(page: str, tmp: Path, seed: int):
+    """Render one page of HTML and make it look like a photocopy. Returns an RGB image."""
     from PIL import Image, ImageFilter, ImageOps
 
     src, shot = tmp / "scan.html", tmp / "scan.png"
-    src.write_text(page_html(title, blocks, SCAN_CSS, scan=True), encoding="utf-8")
+    src.write_text(page, encoding="utf-8")
     run_browser(["--hide-scrollbars", "--window-size=1240,1754", f"--screenshot={shot}", src.as_uri()])
     page = ImageOps.grayscale(Image.open(shot))
     page = page.point(lambda v: 246 if v > 200 else max(25, v - 10))  # photocopy contrast, off-white paper
@@ -154,9 +161,7 @@ def make_scan(title, blocks, tmp: Path, seed: int) -> bytes:
             px[x, y] = min(px[x, y], 215)
     page = page.rotate(rng.choice((-0.9, 0.7, 1.1)), resample=Image.BICUBIC, fillcolor=238)
     page = page.filter(ImageFilter.GaussianBlur(0.7))
-    buf = io.BytesIO()
-    page.convert("RGB").save(buf, "PDF", resolution=150)
-    return buf.getvalue()
+    return page.convert("RGB")
 
 
 # ------------------------------------------------------------------ Word

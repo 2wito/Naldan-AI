@@ -32,7 +32,7 @@ SEED_COLLECTION = "demo"
 MAX_CHUNKS_PER_UPLOAD = 200
 ORIGINALS_DIR = DOCS_DIR / "originals"
 # Bump to clear every uploaded file and user folder once, on the next start (see ensure_ingested).
-CONTENT_VERSION = "2"
+CONTENT_VERSION = "3"
 
 
 def seed_original(doc_id: str):
