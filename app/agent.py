@@ -7,7 +7,7 @@ import json
 import re
 import time
 
-from app import cpi, db, llm, mcp_web, retrieval
+from app import cpi, db, llm, logbook, mcp_web, retrieval
 from app.config import settings
 from app.hebrew import analyze_query
 from app.security import detect_injection, mask_pii
@@ -176,14 +176,38 @@ WHERE city = %(city)s
   AND (%(year_to)s::int IS NULL OR extract(year FROM deal_date) <= %(year_to)s::int)"""
 
 
+MAX_COMPARE_DOCS = 5
+
+
 def _add_pii(total: dict, counts: dict) -> None:
     for k, v in counts.items():
         total[k] = total.get(k, 0) + v
 
 
+def _search_scope(query: str, ctx: dict) -> dict:
+    """One search, or, when the user picked several documents, one per document.
+    A shared top_k would let the longest contract crowd the others out of a comparison."""
+    ids = ctx.get("doc_ids") or []
+    if len(ids) < 2:
+        return retrieval.search(query, mode=ctx["mode"], top_k=ctx["top_k"],
+                                collection=ctx["collection"], doc_id=ctx["doc_id"])
+    k = max(2, -(-ctx["top_k"] // len(ids)))
+    merged = None
+    for d in ids:
+        r = retrieval.search(query, mode=ctx["mode"], top_k=k, doc_id=d)
+        if merged is None:
+            merged = {**r, "results": list(r["results"]), "timings": dict(r["timings"]), "candidates": r["candidates"]}
+        else:
+            merged["results"] += r["results"]
+            merged["embedding_tokens"] += r["embedding_tokens"]
+            for t in merged["timings"]:
+                merged["timings"][t] += r["timings"].get(t, 0.0)
+    merged["scope"] = {"collection": ctx["collection"], "doc_ids": ids, "per_document_k": k, "exact_scan": True}
+    return merged
+
+
 def tool_search_documents(args: dict, ctx: dict) -> tuple[str, dict]:
-    res = retrieval.search(args["query"], mode=ctx["mode"], top_k=ctx["top_k"],
-                           collection=ctx["collection"], doc_id=ctx["doc_id"])
+    res = _search_scope(args["query"], ctx)
     parts = []
     for r in res["results"]:
         content = r["content"]
@@ -243,6 +267,7 @@ FIELDS_SQL = """SELECT id, title, collection, doc_type, language, tags, summary,
 FROM documents
 WHERE fields <> '{}'::jsonb
   AND (%(doc_id)s::text IS NULL OR id = %(doc_id)s::text)
+  AND (%(doc_ids)s::text[] IS NULL OR id = ANY(%(doc_ids)s::text[]))
   AND (%(collection)s::text IS NULL OR collection = %(collection)s::text)
   AND (%(title)s::text IS NULL OR title ILIKE %(title)s::text OR filename ILIKE %(title)s::text)
 ORDER BY collection, title
@@ -252,7 +277,8 @@ LIMIT %(limit)s"""
 def tool_get_document_fields(args: dict, ctx: dict) -> tuple[str, dict]:
     # The chat's scope wins over what the model asks for: it cannot read outside it.
     params = {
-        "doc_id": ctx["doc_id"] or args.get("doc_id"),
+        "doc_id": ctx["doc_id"] or (None if ctx.get("doc_ids") else args.get("doc_id")),
+        "doc_ids": ctx.get("doc_ids") or None,
         "collection": ctx["collection"] or args.get("collection"),
         "title": None,
         "limit": MAX_FIELD_DOCS,
@@ -263,7 +289,7 @@ def tool_get_document_fields(args: dict, ctx: dict) -> tuple[str, dict]:
         with conn.transaction():
             conn.execute("SET TRANSACTION READ ONLY")
             rows = conn.execute(FIELDS_SQL, params).fetchall()
-            if not rows and params["doc_id"] and not ctx["doc_id"]:
+            if not rows and params["doc_id"] and not ctx["doc_id"] and not ctx.get("doc_ids"):
                 # The model passed a doc_id that does not exist (models do invent ids, often a name).
                 ignored, params["doc_id"] = params["doc_id"], None
                 if not params["collection"]:
@@ -355,7 +381,12 @@ def tool_web_search(args: dict, ctx: dict) -> tuple[str, dict]:
     try:
         res = mcp_web.search(str(args.get("query", ""))[:300])
     except mcp_web.McpError as e:
-        return json.dumps({"error": str(e)}, ensure_ascii=False), {"error": str(e), "api_ms": (time.perf_counter() - t) * 1000}
+        ms = (time.perf_counter() - t) * 1000
+        logbook.event("web.search_failed", str(e), duration_ms=ms, details={"server": mcp_web.server_host()})
+        return json.dumps({"error": str(e)}, ensure_ascii=False), {"error": str(e), "api_ms": ms}
+    logbook.event("web.search", duration_ms=(time.perf_counter() - t) * 1000,
+                  details={"server": res["server"].get("host") if isinstance(res.get("server"), dict) else mcp_web.server_host(),
+                           "results": len(res["results"])})
     parts, shown = [], []
     for r in res["results"]:
         content, removed = r["content"], False
@@ -403,8 +434,23 @@ def _is_english(text: str) -> bool:
     return en > he
 
 
-def _scope_note(collection: str | None, doc_id: str | None) -> str | None:
-    """Tell the model what "here" means when the user picked a folder or a document."""
+COMPARE_RULES = ("כשהמשתמש מבקש להשוות (\"תשווה\", \"מה ההבדל\", \"compare\"): חפש את אותם נתונים בכל אחד מהמסמכים, "
+                 "וענה בשורה לכל נושא, עם הערך בכל מסמך זה לצד זה. בחוזה שכירות או מכר: עיר וכתובת, מחיר או שכר דירה, "
+                 "שטח במ\"ר, חדרים, פיקדון או ערבות, תקופה ותאריכים, הצמדה למדד, ותנאים מיוחדים (חיות מחמד, אופציה, קנסות). "
+                 "כשנתון לא מופיע במסמך כתוב \"לא מצוין\", אל תשלים. צטט מכל מסמך בנפרד, וסיים בשורה אחת על ההבדל העיקרי.")
+
+
+def _scope_note(collection: str | None, doc_id: str | None, doc_ids: list[str] | None = None) -> str | None:
+    """Tell the model what "here" means when the user picked a folder, a document, or a few documents."""
+    if doc_ids and len(doc_ids) > 1:
+        with db.pool().connection() as conn:
+            rows = conn.execute("SELECT id, title FROM documents WHERE id = ANY(%s)", (doc_ids,)).fetchall()
+        if not rows:
+            return None
+        listed = "; ".join(f'"{t}" (doc_id={i})' for i, t in rows)
+        return (f"הקשר: המשתמש בחר {len(rows)} מסמכים: {listed}. "
+                "מילים כמו \"פה\", \"ביניהם\" או \"here\" מתייחסות למסמכים האלה, והכלים מוגבלים אליהם. "
+                "החיפוש מחזיר קטעים מכל מסמך בנפרד.\n" + COMPARE_RULES)
     if not (collection or doc_id):
         return None
     with db.pool().connection() as conn:
@@ -434,10 +480,15 @@ def _blocked(question: str, patterns: list[str], trace: dict) -> dict:
 
 def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_k: int = 5, defenses: bool = True,
              collection: str | None = None, doc_id: str | None = None, web: bool = False,
-             should_stop=None) -> dict:
+             should_stop=None, doc_ids: list[str] | None = None) -> dict:
     """should_stop: called before every model call; True (the user pressed "stop") ends the run there."""
     t_start = time.perf_counter()
     web = web and settings.web_search_enabled
+    doc_ids = list(dict.fromkeys(d for d in (doc_ids or []) if d))[:MAX_COMPARE_DOCS] or None
+    if doc_ids and len(doc_ids) == 1:
+        doc_id, doc_ids = doc_ids[0], None
+    if doc_ids:
+        doc_id = None
     trace = {
         "provider": settings.provider,
         "chat_model": settings.chat_model,
@@ -446,7 +497,7 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
         "mode": mode,
         "top_k": top_k,
         "defenses": defenses,
-        "scope": {"collection": collection, "doc_id": doc_id},
+        "scope": {"collection": collection, "doc_id": doc_id, "doc_ids": doc_ids},
         "web_search": web,
         "query_analysis": analyze_query(question),
         "steps": [],
@@ -455,7 +506,7 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
     }
     ctx = {"mode": mode, "top_k": top_k, "defenses": defenses, "security": trace["security"], "retrieved": set(),
            "used_deals": False, "used_cpi": False, "field_docs": set(), "evidence": [], "web_urls": set(), "collection": collection, "doc_id": doc_id,
-           "english": _is_english(question)}
+           "doc_ids": doc_ids, "english": _is_english(question)}
     lat = {"embedding_ms": 0.0, "db_ms": 0.0, "llm_ms": 0.0, "tools_ms": 0.0}
     tok = {"input": 0, "output": 0, "embedding": 0}
 
@@ -474,7 +525,7 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
     if web:
         system += WEB_RULES
     offered = TOOLS + [WEB_TOOL] if web else TOOLS
-    note = _scope_note(collection, doc_id)
+    note = _scope_note(collection, doc_id, doc_ids)
     if note:
         system += "\n" + note
     # The answer language is decided here from the question, not left to the model.

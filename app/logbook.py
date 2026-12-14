@@ -64,6 +64,10 @@ EVENTS = {
     "auth.unauthorized": ("auth", "WARNING", "בקשה בלי התחברות (401)",
                           "REQUIRE_AUTH פעיל, ובבקשה לא הייתה זהות מ-Easy Auth. בדרך כלל: פג תוקף ההתחברות, או קריאה ישירה ל-API."),
     "chat.answer": ("chat", "SUCCESS", "תשובה עם מקורות", ""),
+    "web.search": ("tool", "INFO", "חיפוש באינטרנט דרך MCP", "הסוכן קרא לכלי web_search בשרת ה-MCP. results: כמה תוצאות חזרו."),
+    "web.search_failed": ("tool", "ERROR", "החיפוש באינטרנט נכשל",
+                          "שרת ה-MCP לא ענה או דחה את הבקשה. 401: המפתח (WEB_MCP_KEY) שגוי או בוטל. 429 או 432: נגמרה מכסת החיפושים "
+                          "בחשבון Tavily. שגיאת חיבור: השרת לא זמין. בדיקה: pwsh -File .\\deploy\\setup-web-search.ps1 -Check"),
     "chat.cancelled": ("chat", "INFO", "המשתמש עצר את השאלה",
                        "הסוכן הפסיק לפני הקריאה הבאה למודל, והתשובה לא נשמרה בהיסטוריה. קריאה למודל שכבר רצה בזמן העצירה עדיין עולה כסף: model_calls ו-cost_usd בפרטים."),
     "chat.not_found": ("chat", "INFO", "לא נמצאה תשובה במקורות",

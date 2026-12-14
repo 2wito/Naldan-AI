@@ -44,8 +44,10 @@ def rrf_fuse(ranked_lists: dict[str, list[int]], k: int = RRF_K) -> dict[int, fl
     return scores
 
 
-def _scope(collection: str | None, doc_id: str | None) -> tuple[str, list]:
-    """WHERE clause restricting chunks to a folder or a single document."""
+def _scope(collection: str | None, doc_id) -> tuple[str, list]:
+    """WHERE clause restricting chunks to a folder, one document, or a few chosen documents."""
+    if isinstance(doc_id, (list, tuple)):
+        return "c.doc_id = ANY(%s)", [list(doc_id)]
     if doc_id:
         return "c.doc_id = %s", [doc_id]
     if collection:
@@ -96,8 +98,8 @@ def _keyword_search(conn, terms: list[str], column: str, where: str = "TRUE", pa
 
 
 def search(query: str, mode: str = "hybrid", top_k: int = 5,
-           collection: str | None = None, doc_id: str | None = None) -> dict:
-    """collection / doc_id restrict the search to one folder or one document."""
+           collection: str | None = None, doc_id=None) -> dict:
+    """collection / doc_id restrict the search to one folder, one document, or a list of documents."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode}")
     where, wparams = _scope(collection, doc_id)

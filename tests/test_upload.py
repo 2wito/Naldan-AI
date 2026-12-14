@@ -402,7 +402,7 @@ def test_rename_folder_moves_documents():
         conn.execute("INSERT INTO collections (name) VALUES (%s)", (old,))
     try:
         doc = ingest_upload("rename.txt", HE_LEASE.encode("utf-8"), old)
-        assert rename_collection(old, CollectionRequest(name=new)) == {"name": new, "documents": 1}
+        assert rename_collection(old, CollectionRequest(name=new)) == {"name": new, "icon": None, "documents": 1}
         with db.pool().connection() as conn:
             assert conn.execute("SELECT collection FROM documents WHERE id = %s", (doc["id"],)).fetchone()[0] == new
             assert not conn.execute("SELECT 1 FROM collections WHERE name = %s", (old,)).fetchone()

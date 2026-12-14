@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS collections (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO collections (name) VALUES ('demo') ON CONFLICT DO NOTHING;
+ALTER TABLE collections ADD COLUMN IF NOT EXISTS icon TEXT;  -- an emoji the user picked, or NULL
 
 -- Upload support, added in place (IF NOT EXISTS) so existing databases keep their data.
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS collection TEXT NOT NULL DEFAULT 'demo';

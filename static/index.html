@@ -54,6 +54,7 @@
     <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></symbol>
     <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3.5H7.2C6 3.5 5 4.5 5 5.7v12.6c0 1.2 1 2.2 2.2 2.2h9.6c1.2 0 2.2-1 2.2-2.2V8.5zM14 3.5v5h5M8.5 13h7M8.5 16.5h5"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
     <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5c0 4-5 3.5-9.5 7.5"/></symbol>
   </svg>
@@ -205,13 +206,22 @@
               </select>
             </label>
             <div id="scope-doc-label" class="field scope-doc-field" hidden>
-              <label for="scope-doc">מסמך</label>
+              <span id="scope-doc-lbl">מסמכים</span>
               <span class="scope-doc-row">
-                <select id="scope-doc">
-                  <option value="">כל התיקייה</option>
-                </select>
+                <button type="button" id="scope-doc-btn" class="doc-picker-btn" aria-haspopup="true" aria-expanded="false" aria-controls="scope-doc-pop" aria-labelledby="scope-doc-lbl scope-doc-summary">
+                  <span id="scope-doc-summary">כל התיקייה</span><svg aria-hidden="true"><use href="#i-chevron"/></svg>
+                </button>
                 <button type="button" id="peek-doc" class="peek-btn" hidden title="הצצה במסמך בלי לצאת מהצ'אט"><svg aria-hidden="true"><use href="#i-eye"/></svg><span>הצצה</span></button>
+                <button type="button" id="compare-docs" class="peek-btn compare-btn" hidden title="שאלה מוכנה להשוואה בין המסמכים שבחרתם">השוואה</button>
               </span>
+              <div id="scope-doc-pop" class="doc-picker" role="group" aria-label="בחירת מסמכים" hidden>
+                <p class="dp-hint">בחרו מסמך אחד, או 2 עד 5 כדי להשוות ביניהם.</p>
+                <ul id="scope-doc-list" class="dp-list"></ul>
+                <div class="dp-foot">
+                  <button type="button" id="scope-doc-all" class="linkish">כל התיקייה</button>
+                  <button type="button" id="scope-doc-done" class="primary">אישור</button>
+                </div>
+              </div>
             </div>
             <label class="switch web-switch" id="web-switch" title="הסוכן יכול לחפש באינטרנט דרך שרת MCP חיצוני">
               <input id="web" type="checkbox" disabled>
@@ -575,6 +585,28 @@ WHERE city = :city
         </ul>
       </section>
 
+      <section class="how-sec" id="how-pii">
+        <h3>פרטים אישיים (PII)</h3>
+        <p class="how-p">PII (Personally Identifiable Information) הוא כל פרט שמזהה אדם מסוים. בחוזים יש הרבה כאלה: ת"ז של הצדדים, טלפונים ומיילים. המערכת מחליפה אותם בתווית לפני שהם מגיעים למודל או לתשובה, כך שהם לא נשלחים לשירות חיצוני ולא מופיעים על המסך.</p>
+        <div class="table-scroll"><table class="grid ex-table">
+          <thead><tr><th>סוג</th><th>מה מזהים</th><th>מחליפים ב</th><th>הערות</th></tr></thead>
+          <tbody>
+            <tr><td>תעודת זהות</td><td>9 ספרות ברצף</td><td class="num">[ID]</td><td>רק אם ספרת הביקורת תקינה (האלגוריתם של משרד הפנים). מספר חשבון או מספר חוזה בן 9 ספרות לא נפגע.</td></tr>
+            <tr><td>טלפון</td><td>נייד וקווי בישראל: 05X, 02, 03, 04, 08, 09, 07X, וגם ‎+972</td><td class="num">[PHONE]</td><td>עם מקפים, רווחים או בלי.</td></tr>
+            <tr><td>מייל</td><td>כתובת עם @ ודומיין</td><td class="num">[EMAIL]</td><td></td></tr>
+          </tbody>
+        </table></div>
+        <h4>איפה זה קורה</h4>
+        <ul class="layers">
+          <li><b>בקליטה:</b> כל קטע נשמר עם מספר הפרטים שנמצאו בו (התווית "PII 2" ליד קטע). ה-embeddings נוצרים מהטקסט הממוסך.</li>
+          <li><b>לפני המודל:</b> השאלה, הקטעים שנשלפו, השדות שחולצו ותוצאות מהאינטרנט.</li>
+          <li><b>אחרי המודל:</b> התשובה והציטוטים, ליתר ביטחון.</li>
+          <li><b>בלוגים:</b> לא נשמר טקסט של שאלות, תשובות או מסמכים בכלל. משתמש מופיע כקוד מקוצר.</li>
+        </ul>
+        <p class="how-p">ב-Under the Hood, אחרי כל שאלה, רואים כמה פרטים מכל סוג הוסתרו בקלט ובפלט. כשמכבים את מתג "הגנות" המיסוך כבוי, וכך רואים את ההבדל.</p>
+        <p class="how-p"><b>מה לא מוסתר, ולמה:</b> שמות וכתובות. בלעדיהם אי אפשר לענות על "מי השוכר" או "איפה הנכס", וזיהוי שמות בעברית דורש מודל ולא ביטוי רגולרי. בפרודקשן הייתי מוסיף זיהוי PII מבוסס מודל, כמו Azure AI Language, ומרשה לכל לקוח להחליט מה מוסתר.</p>
+      </section>
+
       <section class="how-sec">
         <h3>עלות ומהירות</h3>
         <p class="how-p" data-how="prices">…</p>
@@ -620,6 +652,54 @@ WHERE city = :city
       </form>
       <div id="search-analysis"></div>
       <div id="search-results" class="compare-grid"></div>
+      <div class="explain">
+        <h3 class="ex-h">חמש השיטות</h3>
+        <div class="explain-grid">
+          <article class="ex-card">
+            <h3 class="num">vector</h3>
+            <p class="ex-sub">חיפוש לפי משמעות</p>
+            <p>השאילתה וכל קטע הופכים לוקטור (embedding) של 1,536 מספרים. pgvector מחזיר את הקטעים הכי קרובים בכיוון (cosine). מוצא גם ניסוח אחר: "תשלום חודשי" ימצא "דמי שכירות".</p>
+            <p class="ex-when">חלש במספרים, שמות ומזהים מדויקים.</p>
+          </article>
+          <article class="ex-card">
+            <h3 class="num">keyword_raw</h3>
+            <p class="ex-sub">מילים בדיוק כמו שהן</p>
+            <p>חיפוש full-text של PostgreSQL על המילים כמו שנכתבו. מדויק במספרים ובשמות.</p>
+            <p class="ex-when">בעברית מילים מגיעות עם תחיליות (ב, ל, ה, ו, ש, מ, כ), ו"בגרייס" לא ימצא "גרייס".</p>
+          </article>
+          <article class="ex-card">
+            <h3 class="num">keyword</h3>
+            <p class="ex-sub">מילים, עם טיפול בעברית</p>
+            <p>אותו חיפוש, ולכל מילה מתווספות גרסאות בלי התחילית: "בגרייס" מחפש גם "גרייס". את הגרסאות רואים בשורת "מילות מפתח" אחרי ההשוואה.</p>
+            <p class="ex-when">עדיין לא מבין מילים נרדפות.</p>
+          </article>
+          <article class="ex-card">
+            <h3 class="num">hybrid</h3>
+            <p class="ex-sub">ברירת המחדל בצ'אט</p>
+            <p>מריץ vector ו-keyword יחד וממזג את שני הדירוגים ב-RRF. קטע שמופיע גבוה בשתי השיטות עולה לראש, כך שמקבלים גם משמעות וגם התאמה מדויקת.</p>
+          </article>
+          <article class="ex-card">
+            <h3 class="num">hybrid_raw</h3>
+            <p class="ex-sub">לביקורת</p>
+            <p>כמו hybrid, אבל עם keyword_raw. קיים כדי למדוד כמה הטיפול בעברית תורם גם בתוך hybrid. ההשוואה המלאה נמצאת בטאב Evals.</p>
+          </article>
+        </div>
+        <h3 class="ex-h">איך לקרוא את התוצאות</h3>
+        <ul class="ex-list">
+          <li><b>מילות מפתח:</b> המילים שחיפוש המילים השתמש בהן. מילה בצבע בהיר היא גרסה בלי תחילית שהמערכת הוסיפה.</li>
+          <li><b>כל תוצאה:</b> המסמך והסעיף (למשל <span class="num">lease_ahuza_120 §5</span>), כותרת הסעיף והציון. לחיצה פותחת את הקטע עצמו.</li>
+          <li><b>score:</b> ב-vector זה דמיון cosine, וקרוב ל-1 פירושו קרוב במשמעות. בחיפוש מילים זה ts_rank של PostgreSQL. ציונים של שיטות שונות לא ניתנים להשוואה, רק הסדר בתוך כל עמודה.</li>
+          <li><b>RRF:</b> ב-hybrid מחברים לכל קטע <span class="num">1 / (60 + המקום שלו)</span> מכל שיטה. המספרים קטנים (בסביבות 0.03), ורק הסדר משנה.</li>
+          <li><b>הזמן ליד שם השיטה:</b> embedding ועוד DB. שאילתה שכבר נשאלה מקבלת את ה-embedding מה-cache, ולכן מהירה יותר.</li>
+          <li><b>"אין תוצאות":</b> קורה ב-keyword_raw כשאף מילה לא מופיעה בדיוק כמו בשאילתה. זו הבעיה שהטיפול בעברית פותר.</li>
+        </ul>
+        <h3 class="ex-h">כדאי לנסות</h3>
+        <ul class="ex-list try-list">
+          <li><button type="button" class="try-q" data-q="כמה חודשי גרייס בהסכם המשרדים?">כמה חודשי גרייס בהסכם המשרדים?</button> תחילית: השוו את keyword_raw ל-keyword.</li>
+          <li><button type="button" class="try-q" data-q="כמה משלמים כל חודש על הדירה בכפר סבא?">כמה משלמים כל חודש על הדירה בכפר סבא?</button> ניסוח אחר מהמסמך ("דמי שכירות"): כאן vector אמור לעזור.</li>
+          <li><button type="button" class="try-q" data-q="ערבות בנקאית אחוזה 120">ערבות בנקאית אחוזה 120</button> מילים מדויקות: חיפוש המילים חזק כאן.</li>
+        </ul>
+      </div>
     </section>
 
 
@@ -628,6 +708,51 @@ WHERE city = :city
       <div class="page-head">
         <h2>Evals: איכות השליפה</h2>
         <p>סט שאלות זהב עם התשובות הנכונות (מסמך וסעיף). מודדים לכל שיטת חיפוש precision@k, recall@k ו-MRR.</p>
+      </div>
+      <div class="explain">
+        <div class="explain-grid">
+          <article class="ex-card">
+            <h3>מה זה סט שאלות זהב</h3>
+            <p>מבחן עם מפתח תשובות. כתבנו מראש <b class="num">17</b> שאלות על מסמכי הדוגמה, ולכל אחת רשמנו ידנית איפה נמצאת התשובה: המסמך והסעיף, למשל <span class="num">lease_ahuza_120#5</span>.</p>
+            <p>השאלות מגוונות בכוונה: חוזי שכירות, נהלים ופרויקטים. <b class="num">6</b> מהן כתובות עם תחילית שלא מופיעה במסמך ("בגרייס" כשבמסמך כתוב "גרייס"), ו-<b class="num">3</b> שואלות על משהו שאין במסמכים בכלל.</p>
+          </article>
+          <article class="ex-card">
+            <h3>איך זה עובד</h3>
+            <ol>
+              <li>כל שאלה נשלחת לחיפוש בכל חמש השיטות. בלי מודל השיחה: נבדק רק שלב השליפה.</li>
+              <li>מכל שיטה לוקחים את k הקטעים הראשונים.</li>
+              <li>משווים אותם למפתח התשובות ומחשבים ציון לשאלה.</li>
+              <li>ממצעים לכל שיטה: על כל השאלות, ושוב רק על שאלות התחילית.</li>
+            </ol>
+            <p>הריצה כמעט לא עולה כסף: רק embeddings לשאלות, ושאלה שכבר חושבה נלקחת מה-cache.</p>
+          </article>
+          <article class="ex-card">
+            <h3>איך משתמשים</h3>
+            <ol>
+              <li>בוחרים k: כמה קטעים החיפוש מחזיר. 5 זה מה שהצ'אט שולח למודל כברירת מחדל.</li>
+              <li>לוחצים "הרץ Evals" ומחכים כמה שניות.</li>
+              <li>קוראים את טבלת הסיכום, ואחריה את הפירוט לכל שאלה. ריחוף מעל תא מראה מה החיפוש החזיר בפועל.</li>
+            </ol>
+            <p>מריצים שוב אחרי כל שינוי בחיפוש: חלוקה לקטעים, טיפול בעברית, מודל embeddings. ככה יודעים אם השינוי שיפר, במספרים ולא בתחושה.</p>
+          </article>
+        </div>
+        <h3 class="ex-h">מה אומרות התוצאות</h3>
+        <div class="table-scroll"><table class="grid ex-table">
+          <thead><tr><th>מדד</th><th>מה הוא מודד</th><th>איך לקרוא אותו</th></tr></thead>
+          <tbody>
+            <tr><td class="num">recall@k</td><td>באיזה אחוז מהשאלות הקטע הנכון נמצא בין k הראשונים.</td><td>המדד החשוב כאן. קטע שלא נשלף לא מגיע למודל, והמודל לא יוכל לענות נכון. ‏100% אומר שבכל שאלה התשובה הגיעה למודל.</td></tr>
+            <tr><td class="num">MRR</td><td>כמה גבוה ברשימה הקטע הנכון: 1 כשהוא ראשון, 0.5 כשהוא שני, 0.33 כשהוא שלישי, 0 כשלא נמצא. ממוצע על השאלות.</td><td>קרוב ל-1: התשובה כמעט תמיד ראשונה. בין שתי שיטות עם אותו recall, זו עם MRR גבוה יותר מדרגת טוב יותר.</td></tr>
+            <tr><td class="num">precision@k</td><td>איזה חלק מ-k הקטעים שנשלפו נכון.</td><td>בכל שאלה יש קטע נכון אחד, אז המקסימום הוא 1/k: ‏20% כש-k הוא 5. לא משווים אותו ל-100%, רק בין השיטות.</td></tr>
+            <tr><td>זמן ממוצע</td><td>חיפוש אחד: embedding ושאילתה ל-DB.</td><td>שיטות עם וקטור כוללות את זמן ה-embedding. hybrid מריץ שתי שאילתות ועדיין נשאר מהיר.</td></tr>
+          </tbody>
+        </table></div>
+        <ul class="ex-list">
+          <li><b>הטבלה של שאלות התחילית</b> מראה את ההבדל בין keyword_raw ל-keyword. חיפוש מילים גולמי לא מוצא "גרייס" כשבשאלה כתוב "בגרייס". הסרת התחיליות מתקנת את זה.</li>
+          <li><b>בפירוט לכל שאלה:</b> "hit #2" אומר שהקטע הנכון נמצא במקום השני. "miss" אומר שהוא לא היה בין k הראשונים.</li>
+          <li><b>שאלות בלי תשובה</b> לא נספרות במדדים, כי אין קטע נכון למדוד. בודקים אותן בצ'אט: התשובה הנכונה שם היא "לא מצאתי".</li>
+          <li><b>מקומית, בלי Azure (mock),</b> הווקטורים לא מבינים משמעות, ולכן vector חלש. ב-Azure, עם text-embedding-3-small, הוא חזק בהרבה. המספרים בטבלה תמיד מהרצה אמיתית.</li>
+          <li><b>מה Evals לא בודק:</b> את הניסוח של תשובת המודל. בשביל זה צריך סט אחר, עם בדיקה ידנית או מודל שופט (LLM-as-judge).</li>
+        </ul>
       </div>
       <form id="evals-form" class="inline-form">
         <label>k <input id="evals-k" type="number" min="1" max="10" value="5"></label>
@@ -721,6 +846,7 @@ WHERE city = :city
             <input id="new-folder-name" type="text" maxlength="40" placeholder="למשל: חוזי תל אביב" required>
             <button type="submit" class="primary">יצירה</button>
           </div>
+          <fieldset class="emoji-pick"><legend>סמל</legend><div class="emoji-row"><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="📁" checked><span>📁</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🏠"><span>🏠</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🏢"><span>🏢</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🏡"><span>🏡</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🏘️"><span>🏘️</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🏗️"><span>🏗️</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🏬"><span>🏬</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🌆"><span>🌆</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🔑"><span>🔑</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="📄"><span>📄</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="📑"><span>📑</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="💰"><span>💰</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="⚖️"><span>⚖️</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="📌"><span>📌</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="⭐"><span>⭐</span></label><label class="emoji-opt"><input type="radio" name="new-folder-icon" value="🌊"><span>🌊</span></label></div></fieldset>
           <p id="folder-error" class="form-error" role="alert" hidden></p>
         </form>
       </div>
@@ -732,7 +858,7 @@ WHERE city = :city
             <h3 id="folder-title" class="folder-title"></h3>
             <p id="folder-sub" class="folder-sub"></p>
             <div id="folder-tools" class="folder-tools" hidden>
-              <button type="button" class="link" id="rename-folder-btn">שינוי שם</button>
+              <button type="button" class="link" id="rename-folder-btn">עריכת שם וסמל</button>
               <button type="button" class="link danger" id="delete-folder-btn">מחיקת התיקייה</button>
             </div>
             <form id="rename-folder" class="new-folder rename-folder" hidden>
@@ -740,6 +866,7 @@ WHERE city = :city
               <input id="rename-folder-name" type="text" maxlength="40" required>
               <button type="submit">שמירה</button>
               <button type="button" class="plain" id="rename-cancel">ביטול</button>
+              <fieldset class="emoji-pick"><legend>סמל</legend><div class="emoji-row"><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="📁" checked><span>📁</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🏠"><span>🏠</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🏢"><span>🏢</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🏡"><span>🏡</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🏘️"><span>🏘️</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🏗️"><span>🏗️</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🏬"><span>🏬</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🌆"><span>🌆</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🔑"><span>🔑</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="📄"><span>📄</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="📑"><span>📑</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="💰"><span>💰</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="⚖️"><span>⚖️</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="📌"><span>📌</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="⭐"><span>⭐</span></label><label class="emoji-opt"><input type="radio" name="rename-folder-icon" value="🌊"><span>🌊</span></label></div></fieldset>
             </form>
             <p id="rename-error" class="form-error" role="alert" hidden></p>
           </div>

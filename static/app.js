@@ -357,7 +357,8 @@ async function ask() {
     defenses: $("#defenses").checked,
     web: $("#web").checked,
     collection: $("#scope-collection").value || null,
-    doc_id: $("#scope-doc").value || null,
+    doc_id: scopeDocs.length === 1 ? scopeDocs[0] : null,
+    doc_ids: scopeDocs.length > 1 ? scopeDocs : null,
     session_id: session ? session.id : null,
     request_id: asking.rid,
   };
@@ -840,8 +841,10 @@ function renderHood(t) {
 
   // Security
   const sec = t.security;
-  const piiIn = Object.entries(sec.pii_masked || {}).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(", ");
-  const piiOut = Object.entries(sec.output_pii_masked || {}).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(", ");
+  const PII_NAMES = { id: "ת\"ז", phone: "טלפון", email: "מייל" };
+  const piiTxt = (o) => Object.entries(o || {}).filter(([, v]) => v).map(([k, v]) => `${PII_NAMES[k] || k}: ${v}`).join(", ");
+  const piiIn = piiTxt(sec.pii_masked);
+  const piiOut = piiTxt(sec.output_pii_masked);
   const cc = t.citation_check;
   parts.push(`<section><h3>אבטחה ואמינות</h3><ul class="sec-list">
     ${!t.defenses ? '<li class="bad">ההגנות כבויות: קטעים עוברים כמו שהם, בלי מיסוך ועם system prompt בסיסי.</li>' : ""}
@@ -849,7 +852,7 @@ function renderHood(t) {
     ${sec.azure_content_filter ? `<li class="bad">מסנן התוכן של Azure (Prompt Shields) חסם את הבקשה. זו שכבת הגנה של הפלטפורמה, גם כשההגנות שלנו כבויות.</li>` : ""}
     <li class="${sec.removed_chunks.length ? "bad" : ""}">קטעים שהוסרו: ${sec.removed_chunks.length ? sec.removed_chunks.map(esc).join(", ") : "אין"}</li>
     <li>PII שמוסך בקלט למודל: ${piiIn || "אין"}</li>
-    <li>PII שמוסך בפלט: ${piiOut || "אין"}</li>
+    <li>PII שמוסך בפלט: ${piiOut || "אין"} <button type="button" class="linkish pii-help">מה זה PII?</button></li>
     ${cc ? `<li>בדיקת ציטוטים: ${cc.valid} תקינים${cc.dropped.length ? `, ${cc.dropped.length} הוסרו (לא נשלפו)` : ""}${cc.overridden_to_not_found ? ' <span class="bad">התשובה הוחלפה ב"לא מצאתי"</span>' : ""}</li>` : ""}
   </ul></section>`);
 
@@ -877,7 +880,7 @@ function renderStep(s) {
   if (s.name === "search_documents") {
     const cand = Object.entries(s.candidates || {}).map(([m, n]) => `${m}: ${n}`).join(", ");
     const sc = s.scope || {};
-    const scopeTxt = sc.doc_id ? `מוגבל למסמך ${num(esc(sc.doc_id))}` : sc.collection ? `מוגבל לתיקייה ${esc(folderName(sc.collection))}` : "";
+    const scopeTxt = sc.doc_ids ? `${sc.doc_ids.length} מסמכים, חיפוש נפרד לכל מסמך (${sc.per_document_k} קטעים מכל אחד)` : sc.doc_id ? `מוגבל למסמך ${num(esc(sc.doc_id))}` : sc.collection ? `מוגבל לתיקייה ${esc(folderName(sc.collection))}` : "";
     extra = `<div class="step-meta">${num(`embedding ${fmt.ms(s.embedding_ms)}${s.cache_hit ? " (cache hit)" : ""} · DB ${fmt.ms(s.db_ms)}`)} · מועמדים ${num(cand)}</div>
       ${scopeTxt ? `<div class="step-meta">${scopeTxt}. עם סינון, החיפוש הווקטורי סורק את כל השורות המסוננות במקום אינדקס HNSW, כדי לא לפספס תוצאות.</div>` : ""}`;
   } else if (s.name === "get_document_fields") {
@@ -1022,6 +1025,14 @@ const DOC_TYPES = { lease: "חוזה שכירות", sale_contract: "חוזה מ�
   notice: "הודעה", invoice: "חשבונית", plan: "תוכנית", other: "אחר" };
 const LANGS = { he: "עברית", en: "אנגלית", mixed: "עברית ואנגלית", other: "אחר" };
 const folderName = (n) => (n === "demo" ? "מסמכי דוגמה" : n);
+const DEMO_ICON = "📚";
+const folderIcon = (n) => { const f = folders.find((x) => x.name === n); return f ? (f.builtin ? DEMO_ICON : f.icon || "") : ""; };
+const folderLabel = (n) => { const i = folderIcon(n); return i ? `${i} ${folderName(n)}` : folderName(n); };
+const pickedIcon = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value || null;
+function setPickedIcon(name, icon) {
+  const opts = [...document.querySelectorAll(`input[name="${name}"]`)];
+  (opts.find((o) => o.value === icon) || opts[0]).checked = true;
+}
 
 let folders = [];
 let limits = {};
@@ -1039,7 +1050,7 @@ async function loadFolders(select) {
     return;
   }
   $("#folder-grid").innerHTML = folders.map((f) => `<li><button type="button" class="folder-card${f.builtin ? " builtin" : ""}" data-name="${esc(f.name)}">
-      <span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span>
+      ${f.builtin || f.icon ? `<span class="tile emoji-tile" aria-hidden="true">${esc(f.builtin ? DEMO_ICON : f.icon)}</span>` : `<span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span>`}
       <span class="fc-name">${esc(folderName(f.name))}</span>
       <span class="fc-meta">${f.builtin ? "PDF, Word ומסמכים סרוקים. לקריאה בלבד." : f.documents ? "תיקייה שלכם" : "ריקה: העלו אליה קבצים"}</span>
       <span class="fc-count"><b class="num">${f.documents}</b> מסמכים</span>
@@ -1064,7 +1075,7 @@ async function openFolder(name) {
   const writable = f && !f.builtin;
   $("#folder-gallery").hidden = true;
   $("#docs-layout").hidden = false;
-  $("#folder-title").textContent = folderName(name);
+  $("#folder-title").textContent = folderLabel(name);
   $("#folder-sub").textContent = f && f.builtin
     ? `${f.documents} מסמכים בדויים. לחצו על מסמך כדי לראות את השדות, או פתחו את הקובץ המקורי.`
     : `${f ? f.documents : 0} מסמכים`;
@@ -1130,8 +1141,9 @@ $("#new-folder").addEventListener("submit", async (e) => {
   if (!name) return;
   $("#folder-error").hidden = true;
   try {
-    await api("/collections", { name });
+    await api("/collections", { name, icon: pickedIcon("new-folder-icon") });
     $("#new-folder-name").value = "";
+    setPickedIcon("new-folder-icon", null);
     await loadFolders(name);
   } catch (err) {
     $("#folder-error").textContent = err.message;
@@ -1144,6 +1156,7 @@ $("#rename-folder-btn").addEventListener("click", () => {
   $("#folder-tools").hidden = true;
   $("#rename-folder").hidden = false;
   $("#rename-folder-name").value = currentFolder;
+  setPickedIcon("rename-folder-icon", folderIcon(currentFolder));
   $("#rename-folder-name").select();
 });
 $("#rename-cancel").addEventListener("click", () => {
@@ -1157,9 +1170,9 @@ $("#rename-folder").addEventListener("submit", async (e) => {
   if (!name) return;
   $("#rename-error").hidden = true;
   try {
-    const res = await apiJson("PATCH", `/collections/${encodeURIComponent(currentFolder)}`, { name });
+    const res = await apiJson("PATCH", `/collections/${encodeURIComponent(currentFolder)}`, { name, icon: pickedIcon("rename-folder-icon") });
     Object.keys(docCache).forEach((k) => delete docCache[k]);  // cached documents carry the old folder name
-    toast(`שם התיקייה שונה ל"${res.name}"`);
+    toast(`התיקייה נשמרה: ${res.icon ? res.icon + " " : ""}${res.name}`);
     await loadFolders(res.name);
   } catch (err) {
     $("#rename-error").textContent = err.message;
@@ -1437,22 +1450,87 @@ async function fillScopeFolders() {
   const sel = $("#scope-collection");
   const keep = sel.value;
   sel.innerHTML = `<option value="">כל המסמכים</option>` + folders.map((f) =>
-    `<option value="${esc(f.name)}">${esc(folderName(f.name))} (${f.documents})</option>`).join("");
+    `<option value="${esc(f.name)}">${esc(folderLabel(f.name))} (${f.documents})</option>`).join("");
   if (folders.some((f) => f.name === keep)) sel.value = keep;
 }
 
+// The documents the chat is limited to: none = the whole folder, one = that document, 2-5 = compare them.
+let scopeDocs = [];
+let scopeDocList = [];
+const MAX_SCOPE_DOCS = 5;
+
 async function fillScopeDocs(collection, selectId) {
   const label = $("#scope-doc-label");
-  const sel = $("#scope-doc");
-  if (!collection) { label.hidden = true; sel.value = ""; updateSamples(); return; }
-  const docs = await api(`/documents?collection=${encodeURIComponent(collection)}`);
-  sel.innerHTML = `<option value="">כל התיקייה</option>` + docs.map((d) =>
-    `<option value="${esc(d.id)}">${esc(d.title)}</option>`).join("");
-  sel.value = selectId || "";
-  $("#peek-doc").hidden = !sel.value;
+  closeDocPicker();
+  scopeDocs = [];
+  if (!collection) { label.hidden = true; scopeDocList = []; renderScopeDocs(); updateSamples(); return; }
+  scopeDocList = await api(`/documents?collection=${encodeURIComponent(collection)}`);
+  if (selectId && scopeDocList.some((d) => d.id === selectId)) scopeDocs = [selectId];
   label.hidden = false;
+  renderScopeDocs();
   updateSamples();
 }
+
+function renderScopeSummary() {
+  const title = (id) => (scopeDocList.find((d) => d.id === id) || {}).title || id;
+  $("#scope-doc-summary").textContent = !scopeDocs.length ? "כל התיקייה"
+    : scopeDocs.length === 1 ? title(scopeDocs[0]) : `${scopeDocs.length} מסמכים להשוואה`;
+  $("#scope-doc-btn").title = scopeDocs.map(title).join("\n");
+  $("#peek-doc").hidden = scopeDocs.length !== 1;
+  $("#compare-docs").hidden = scopeDocs.length < 2;
+}
+
+function renderScopeDocs() {
+  renderScopeSummary();
+  $("#scope-doc-list").innerHTML = scopeDocList.map((d) => {
+    const on = scopeDocs.includes(d.id);
+    const full = !on && scopeDocs.length >= MAX_SCOPE_DOCS;
+    return `<li><label class="dp-item${full ? " full" : ""}"><input type="checkbox" value="${esc(d.id)}"${on ? " checked" : ""}${full ? " disabled" : ""}>
+      <span class="dp-title">${esc(d.title)}</span></label>
+      <button type="button" class="dp-peek" data-id="${esc(d.id)}" aria-label="הצצה: ${esc(d.title)}" title="הצצה"><svg aria-hidden="true"><use href="#i-eye"/></svg></button></li>`;
+  }).join("") || `<li class="dp-empty">אין מסמכים בתיקייה הזו.</li>`;
+}
+
+function openDocPicker() {
+  $("#scope-doc-pop").hidden = false;
+  $("#scope-doc-btn").setAttribute("aria-expanded", "true");
+  ($("#scope-doc-list input:not(:disabled)") || $("#scope-doc-done")).focus();
+}
+function closeDocPicker(focus) {
+  if ($("#scope-doc-pop").hidden) return;
+  $("#scope-doc-pop").hidden = true;
+  $("#scope-doc-btn").setAttribute("aria-expanded", "false");
+  if (focus) $("#scope-doc-btn").focus();
+}
+$("#scope-doc-btn").addEventListener("click", () => ($("#scope-doc-pop").hidden ? openDocPicker() : closeDocPicker(true)));
+$("#scope-doc-done").addEventListener("click", () => closeDocPicker(true));
+$("#scope-doc-all").addEventListener("click", () => { scopeDocs = []; renderScopeDocs(); closeDocPicker(true); });
+$("#scope-doc-list").addEventListener("change", (e) => {
+  const id = e.target.value;
+  scopeDocs = e.target.checked ? [...scopeDocs, id].slice(0, MAX_SCOPE_DOCS) : scopeDocs.filter((x) => x !== id);
+  // Update in place (no re-render), so the list keeps its scroll position and focus.
+  const full = scopeDocs.length >= MAX_SCOPE_DOCS;
+  $$("#scope-doc-list input").forEach((b) => {
+    b.disabled = full && !b.checked;
+    b.closest(".dp-item").classList.toggle("full", b.disabled);
+  });
+  renderScopeSummary();
+});
+$("#scope-doc-list").addEventListener("click", (e) => {
+  const b = e.target.closest(".dp-peek");
+  if (b) peekDoc(b.dataset.id);
+});
+document.addEventListener("click", (e) => {
+  if (!$("#scope-doc-pop").hidden && !e.target.closest("#scope-doc-label")) closeDocPicker(false);
+});
+$("#scope-doc-pop").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.stopPropagation(); closeDocPicker(true); }
+});
+$("#compare-docs").addEventListener("click", () => {
+  $("#question").value = "תשווה בין המסמכים: עיר וכתובת, מחיר או שכר דירה, שטח, חדרים, פיקדון, תקופה והצמדה.";
+  growQuestion();
+  $("#question").focus();
+});
 
 function updateSamples() {
   const c = $("#scope-collection").value;
@@ -1462,16 +1540,15 @@ function updateSamples() {
 }
 
 $("#scope-collection").addEventListener("change", (e) => { fillScopeDocs(e.target.value); explainWeb(); });
-$("#scope-doc").addEventListener("change", () => { updateSamples(); $("#peek-doc").hidden = !$("#scope-doc").value; });
-// Quick look at the chosen document, in the reader, without leaving the chat.
-$("#peek-doc").addEventListener("click", async () => {
-  const id = $("#scope-doc").value;
+// Quick look at a document, in the reader, without leaving the chat.
+async function peekDoc(id) {
   if (!id) return;
   try {
     const doc = await getDoc(id);
     openReader(doc, doc.original ? "original" : "text");
   } catch (err) { toast(err.message, "error"); }
-});
+}
+$("#peek-doc").addEventListener("click", () => peekDoc(scopeDocs[0]));
 
 async function askAbout(collection, docId) {
   await fillScopeFolders();
@@ -1655,4 +1732,17 @@ $$("[data-demo]").forEach((b) => b.addEventListener("click", async () => {
   } finally {
     b.disabled = false;
   }
+}));
+
+// "What is PII?" in Under the Hood jumps to the explanation on the how-it-works page.
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".pii-help")) return;
+  showTab("how");
+  requestAnimationFrame(() => $("#how-pii").scrollIntoView({ behavior: "smooth", block: "start" }));
+});
+// Ready-made searches under the search comparison.
+$$(".try-q").forEach((b) => b.addEventListener("click", () => {
+  $("#search-q").value = b.dataset.q;
+  $("#search-form").requestSubmit();
+  $("#search-q").scrollIntoView({ behavior: "smooth", block: "center" });
 }));

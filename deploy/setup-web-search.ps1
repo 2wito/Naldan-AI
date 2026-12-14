@@ -7,13 +7,15 @@
 #      pwsh -File .\deploy\setup-web-search.ps1
 #    The key is read without echo and never printed. -WriteLocalEnv also adds it to your local .env (git-ignored).
 # To turn it off again: -Remove
+# To test the key that is already saved in the web app (one real search, 1 credit): -Check
 param(
   [string]$ResourceGroup = "rg-nadlan-copilot",
   [string]$AppName = "",          # empty = the single app-nadlan-* web app in the group
   [string]$McpUrl = "https://mcp.tavily.com/mcp/",
   [string]$Tool = "tavily_search",
   [switch]$WriteLocalEnv,
-  [switch]$Remove
+  [switch]$Remove,
+  [switch]$Check
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,6 +33,26 @@ if (-not $AppName) {
 }
 Write-Host "Subscription: $subName"
 Write-Host "Web app:      $AppName"
+
+if ($Check) {
+  Step "Testing the saved key with one real search (the key is read from the app settings and never printed)"
+  $env:WEB_MCP_KEY = az webapp config appsettings list -n $AppName -g $ResourceGroup --query "[?name=='WEB_MCP_KEY'].value | [0]" -o tsv
+  $env:WEB_MCP_URL = az webapp config appsettings list -n $AppName -g $ResourceGroup --query "[?name=='WEB_MCP_URL'].value | [0]" -o tsv
+  $env:WEB_MCP_TOOL = az webapp config appsettings list -n $AppName -g $ResourceGroup --query "[?name=='WEB_MCP_TOOL'].value | [0]" -o tsv
+  if (-not $env:WEB_MCP_KEY) { throw "No WEB_MCP_KEY in the web app settings. Run this script without -Check to add one." }
+  $py = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+  if (-not (Test-Path $py)) { $py = "python" }
+  Push-Location $RepoRoot
+  try {
+    $env:PYTHONIOENCODING = "utf-8"
+    & $py -c "from app import mcp_web; r = mcp_web.search('שכירות ממוצעת שכונת חרוזים רמת גן'); print('OK:', len(r['results']), 'results from', r['server']['host']); [print(' -', x['url']) for x in r['results'][:5]]"
+    if ($LASTEXITCODE -ne 0) { throw "The search failed (see the error above)." }
+  } finally {
+    Pop-Location
+    Remove-Item Env:WEB_MCP_KEY, Env:WEB_MCP_URL, Env:WEB_MCP_TOOL -ErrorAction SilentlyContinue
+  }
+  exit 0
+}
 
 if ($Remove) {
   Step "Removing WEB_MCP_KEY (the toggle shows 'not configured')"

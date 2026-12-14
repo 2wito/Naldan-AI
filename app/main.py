@@ -180,6 +180,8 @@ class ChatRequest(BaseModel):
     # Optional scope: search only one folder, or one document.
     collection: str | None = Field(None, max_length=40)
     doc_id: str | None = Field(None, max_length=40)
+    # Several documents (2-5), for "compare these contracts". Wins over doc_id.
+    doc_ids: list[str] | None = Field(None, max_length=5)
     web: bool = False  # offer the web_search tool (MCP); ignored if the server has no key
     session_id: str | None = Field(None, max_length=40)  # continue this chat; empty = a new chat
     request_id: str | None = Field(None, pattern=r"^[A-Za-z0-9-]{8,40}$")  # lets "stop" find this question
@@ -204,6 +206,7 @@ def chat(req: ChatRequest, request: Request):
     key = _stop_key(request, req.request_id) if req.request_id else None
     res = run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses,
                    collection=req.collection or None, doc_id=req.doc_id or None, web=req.web,
+                   doc_ids=[d[:40] for d in req.doc_ids] if req.doc_ids else None,
                    should_stop=(lambda: _is_stopped(key)) if key else None)
     if key and (res.get("cancelled") or _is_stopped(key)):
         _stopped.pop(key, None)
@@ -572,15 +575,16 @@ def delete_document(doc_id: str):
 def collections():
     with db.pool().connection() as conn:
         rows = conn.execute(
-            """SELECT c.name, count(d.id), count(d.id) FILTER (WHERE d.source = 'upload')
+            """SELECT c.name, count(d.id), count(d.id) FILTER (WHERE d.source = 'upload'), c.icon
                FROM collections c LEFT JOIN documents d ON d.collection = c.name
-               GROUP BY c.name, c.created_at
+               GROUP BY c.name, c.created_at, c.icon
                ORDER BY (c.name = %s) DESC, c.created_at""",
             (SEED_COLLECTION,),
         ).fetchall()
         uploaded = conn.execute("SELECT count(*) FROM documents WHERE source = 'upload'").fetchone()[0]
     return {
-        "collections": [{"name": n, "documents": d, "uploads": u, "builtin": n == SEED_COLLECTION} for n, d, u in rows],
+        "collections": [{"name": n, "documents": d, "uploads": u, "icon": icon, "builtin": n == SEED_COLLECTION}
+                        for n, d, u, icon in rows],
         "limits": {"max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024), "max_uploaded_docs": MAX_UPLOADED_DOCS,
                    "uploaded_docs": uploaded, "extensions": sorted(ALLOWED_EXTENSIONS), "ocr": ocr_available()},
     }
@@ -588,6 +592,17 @@ def collections():
 
 class CollectionRequest(BaseModel):
     name: str = Field(min_length=1, max_length=40)
+    icon: str | None = Field(None, max_length=16)  # an emoji; "" clears it
+
+
+def _clean_icon(icon: str | None) -> str | None:
+    """One emoji (it may be several code points: skin tone, ZWJ, variation selector). No text, no markup."""
+    if icon is None or not icon.strip():
+        return None
+    icon = icon.strip()
+    if len(icon) > 8 or any(ch.isalnum() or ch.isspace() or ord(ch) < 0x2000 for ch in icon if ch not in "\u200d\ufe0f"):
+        raise HTTPException(400, "סמל לתיקייה: אימוג'י אחד בלבד")
+    return icon
 
 
 @api.post("/collections")
@@ -595,14 +610,16 @@ def create_collection(req: CollectionRequest):
     name = req.name.strip()
     if not COLLECTION_RE.match(name):
         raise HTTPException(400, "שם תיקייה: עד 40 תווים, אותיות, ספרות, רווח, מקף או קו תחתון")
+    icon = _clean_icon(req.icon)
     with db.pool().connection() as conn:
         n = conn.execute("SELECT count(*) FROM collections").fetchone()[0]
         if n >= MAX_COLLECTIONS:
             raise HTTPException(400, f"הגעת למקסימום של {MAX_COLLECTIONS} תיקיות")
-        row = conn.execute("INSERT INTO collections (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", (name,)).fetchone()
+        row = conn.execute("INSERT INTO collections (name, icon) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING name",
+                           (name, icon)).fetchone()
     if not row:
         raise HTTPException(409, "כבר יש תיקייה בשם הזה")
-    return {"name": name}
+    return {"name": name, "icon": icon}
 
 
 @api.patch("/collections/{name}")
@@ -614,16 +631,20 @@ def rename_collection(name: str, req: CollectionRequest):
         raise HTTPException(400, "השם הזה שמור לתיקיית מסמכי הדוגמה. בחרו שם אחר.")
     if not COLLECTION_RE.match(new):
         raise HTTPException(400, "שם תיקייה: עד 40 תווים, אותיות, ספרות, רווח, מקף או קו תחתון")
-    if new == name:
-        return {"name": new, "documents": 0}
+    icon = _clean_icon(req.icon)
     with db.pool().connection() as conn:  # one transaction: folder and its documents move together
-        if conn.execute("SELECT 1 FROM collections WHERE name = %s", (new,)).fetchone():
+        if new != name and conn.execute("SELECT 1 FROM collections WHERE name = %s", (new,)).fetchone():
             raise HTTPException(409, "כבר יש תיקייה בשם הזה")
-        row = conn.execute("UPDATE collections SET name = %s WHERE name = %s RETURNING name", (new, name)).fetchone()
+        if "icon" in req.model_fields_set:  # sent: set it ("" clears); left out: keep the current one
+            row = conn.execute("UPDATE collections SET name = %s, icon = %s WHERE name = %s RETURNING icon",
+                               (new, icon, name)).fetchone()
+        else:
+            row = conn.execute("UPDATE collections SET name = %s WHERE name = %s RETURNING icon", (new, name)).fetchone()
         if not row:
             raise HTTPException(404, "התיקייה לא נמצאה")
-        moved = conn.execute("UPDATE documents SET collection = %s WHERE collection = %s", (new, name)).rowcount
-    return {"name": new, "documents": moved}
+        icon = row[0]
+        moved = conn.execute("UPDATE documents SET collection = %s WHERE collection = %s", (new, name)).rowcount if new != name else 0
+    return {"name": new, "icon": icon, "documents": moved}
 
 
 @api.delete("/collections/{name}")
