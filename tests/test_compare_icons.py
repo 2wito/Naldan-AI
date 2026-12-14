@@ -46,6 +46,8 @@ def test_comparison_comes_back_as_a_table_with_titles(client):
     assert all(len(r["values"]) == 2 for r in comp["rows"])
     assert set(res["doc_titles"]) >= set(ids)  # the UI shows titles, not ids
     assert "sale_ganei" not in res["answer"] and "lease_alon" not in res["answer"]
+    # Titles with quotes in them ('פרויקט "גני הפרחים", רעננה') keep their full name as the column label.
+    assert [c["label"] for c in comp["columns"]] == [res["doc_titles"][i] for i in ids]
 
 
 def test_comparison_table_is_checked():

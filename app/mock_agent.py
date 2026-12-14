@@ -380,7 +380,8 @@ def _compare_answer(question: str, tool_msgs: list[str], system: str) -> dict | 
             if hit:
                 cites.append((i, hit[0]["section"], hit[1][:120]))
         rows.append({"topic": topic, "values": vals})
-    labels = re.findall(r'"([^"]+)" \(doc_id=([\w-]+)\)', system)
+    # Titles may contain quotes themselves ('פרויקט "נוף הפארק", הרצליה'): anchor on the list separators.
+    labels = re.findall(r'(?:מסמכים: |; )"(.+?)" \(doc_id=([\w-]+)\)', system)
     names = {i: t for t, i in labels}
     out = _answer("השוואה לפי הקטעים שנשלפו מכל מסמך (מודל מדומה: המשפט הראשון שמזכיר כל נושא).",
                   list(dict.fromkeys(cites)), True, "medium")
