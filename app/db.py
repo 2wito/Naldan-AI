@@ -90,6 +90,31 @@ CREATE TABLE IF NOT EXISTS chat_turns (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS chat_turns_session_idx ON chat_turns (session_id, id);
+
+-- Application log (app/logbook.py). No user content: codes, numbers, and a short user hash.
+CREATE TABLE IF NOT EXISTS app_logs (
+    id           BIGSERIAL PRIMARY KEY,
+    ts           TIMESTAMPTZ NOT NULL,
+    level        TEXT NOT NULL,
+    category     TEXT NOT NULL,
+    code         TEXT NOT NULL,
+    message      TEXT NOT NULL DEFAULT '',
+    request_id   TEXT,
+    user_tag     TEXT,
+    duration_ms  REAL,
+    status       INT,
+    details      JSONB NOT NULL DEFAULT '{{}}'
+);
+CREATE INDEX IF NOT EXISTS app_logs_ts_idx ON app_logs (ts DESC);
+CREATE INDEX IF NOT EXISTS app_logs_request_idx ON app_logs (request_id);
+
+-- E-mails sent, for the per-user and per-site hourly limits.
+CREATE TABLE IF NOT EXISTS mail_sends (
+    id        BIGSERIAL PRIMARY KEY,
+    user_key  TEXT NOT NULL,
+    sent_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mail_sends_idx ON mail_sends (sent_at);
 """
 
 _pool: ConnectionPool | None = None

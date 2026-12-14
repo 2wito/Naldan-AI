@@ -40,6 +40,9 @@ class Settings:
     web_mcp_url: str = os.getenv("WEB_MCP_URL", "https://mcp.tavily.com/mcp/").strip()
     web_mcp_key: str = os.getenv("WEB_MCP_KEY", "").strip()
     web_mcp_tool: str = os.getenv("WEB_MCP_TOOL", "tavily_search").strip()
+    # E-mail through Azure Communication Services (deploy/setup-email.ps1). Empty -> the mail app fallback.
+    mail_connection_string: str = os.getenv("MAIL_CONNECTION_STRING", "").strip()
+    mail_sender: str = os.getenv("MAIL_SENDER", "").strip()
     # Paused by default: the code and the key stay ready; WEB_SEARCH_ON=true turns the toggle on.
     web_search_on: bool = os.getenv("WEB_SEARCH_ON", "false").lower() == "true"
 

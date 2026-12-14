@@ -46,6 +46,7 @@
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2.2"/><path d="m4 7 8 6 8-6"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10.3 5.2 7.9 4.6 4 4.7v13c3.9-.1 6.3.5 8 1.8 1.7-1.3 4.1-1.9 8-1.8v-13c-3.9-.1-6.3.5-8 1.8zM12 6.5v13"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></symbol>
     <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3.5H7.2C6 3.5 5 4.5 5 5.7v12.6c0 1.2 1 2.2 2.2 2.2h9.6c1.2 0 2.2-1 2.2-2.2V8.5zM14 3.5v5h5M8.5 13h7M8.5 16.5h5"/></symbol>
   </svg>
   <div class="shell">
@@ -65,6 +66,7 @@
       <button role="tab" aria-selected="false" data-tab="search"><span class="tile t-search"><svg aria-hidden="true"><use href="#i-search"/></svg></span><span class="tab-label">השוואת חיפוש</span></button>
       <button role="tab" aria-selected="false" data-tab="tokens"><span class="tile t-tokens"><svg aria-hidden="true"><use href="#i-hash"/></svg></span><span class="tab-label">טוקנים</span></button>
       <button role="tab" aria-selected="false" data-tab="evals"><span class="tile t-evals"><svg aria-hidden="true"><use href="#i-chart"/></svg></span><span class="tab-label">Evals</span></button>
+      <button role="tab" aria-selected="false" data-tab="logs"><span class="tile t-logs"><svg aria-hidden="true"><use href="#i-pulse"/></svg></span><span class="tab-label">לוגים</span></button>
     </nav>
     <div class="side-foot">
       <div class="status-card">
@@ -135,6 +137,7 @@
           <li><button type="button" data-goto="search"><span class="tile t-search"><svg aria-hidden="true"><use href="#i-search"/></svg></span><span><b>השוואת חיפוש</b><span>אותה שאילתה בחמש שיטות חיפוש, זו לצד זו.</span></span></button></li>
           <li><button type="button" data-goto="tokens"><span class="tile t-tokens"><svg aria-hidden="true"><use href="#i-hash"/></svg></span><span><b>טוקנים</b><span>למה עברית עולה יותר טוקנים מאנגלית.</span></span></button></li>
           <li><button type="button" data-goto="evals"><span class="tile t-evals"><svg aria-hidden="true"><use href="#i-chart"/></svg></span><span><b>Evals</b><span>מדידת איכות החיפוש על סט שאלות עם תשובות נכונות.</span></span></button></li>
+          <li><button type="button" data-goto="logs"><span class="tile t-logs"><svg aria-hidden="true"><use href="#i-pulse"/></svg></span><span><b>לוגים</b><span>כל מה שהשרת עשה, בצבעים לפי חומרה, עם הסבר לכל שגיאה.</span></span></button></li>
         </ul>
       </section>
 
@@ -167,7 +170,7 @@
           </div>
           <div class="chat-actions">
             <button type="button" id="open-history" class="icon-btn" title="היסטוריית שיחות" aria-label="היסטוריית שיחות"><svg aria-hidden="true"><use href="#i-clock"/></svg></button>
-            <button type="button" id="mail-chat" class="icon-btn" title="שליחת סיכום השיחה במייל" aria-label="שליחת סיכום השיחה במייל" disabled><svg aria-hidden="true"><use href="#i-mail"/></svg></button>
+            <button type="button" id="mail-chat" class="pill-btn" title="הסוכן יסכם את השיחה וישלח עותק למייל שלך" disabled><svg aria-hidden="true"><use href="#i-mail"/></svg><span>שליחת סיכום למייל</span></button>
             <button type="button" id="new-chat" class="link" hidden>שיחה חדשה</button>
           </div>
         </header>
@@ -554,6 +557,76 @@ WHERE city = :city
       <div id="evals-out"></div>
     </section>
 
+    <!-- 8. Logs -->
+    <section id="tab-logs" class="tab-panel logs" role="tabpanel" hidden>
+      <div class="page-head">
+        <h2>לוגים</h2>
+        <p>כל מה שהשרת עשה: בקשות, צעדי הסוכן, כלים, אבטחה, העלאות, מיילים ושגיאות. לכל בקשה יש מזהה, ולחיצה עליו מציגה את כל מה שקרה בה לפי הסדר.</p>
+      </div>
+
+      <div id="logs-alert" class="logs-alert" hidden></div>
+
+      <details class="card logs-legend" open>
+        <summary>מקרא: איך לקרוא את הלוגים</summary>
+        <div class="legend-grid">
+          <div>
+            <h3>רמות חומרה</h3>
+            <ul id="legend-levels" class="legend-levels"></ul>
+          </div>
+          <div>
+            <h3>קטגוריות</h3>
+            <ul id="legend-cats" class="legend-cats"></ul>
+            <h3>מה יש בכל שורה</h3>
+            <p class="muted">שעה · רמה · קטגוריה · מה קרה · משך · קוד HTTP · מזהה בקשה · משתמש (קוד מקוצר, לא שם).
+              לחיצה על שורה פותחת את הפרטים, ובשורות של בעיות גם הסבר מה זה אומר ומה לעשות.</p>
+            <p class="muted">בלוגים אין תוכן של משתמשים: לא שאלות, לא תשובות ולא טקסט ממסמכים. פרטים אישיים מוסתרים.</p>
+          </div>
+        </div>
+      </details>
+
+      <div id="logs-stats" class="logs-stats"></div>
+
+      <form id="logs-form" class="logs-filters" role="search">
+        <label>רמה מינימלית
+          <select id="logs-level">
+            <option value="DEBUG">הכול, כולל DEBUG</option>
+            <option value="INFO" selected>INFO ומעלה</option>
+            <option value="WARNING">אזהרות ומעלה</option>
+            <option value="SECURITY">אבטחה ושגיאות</option>
+            <option value="ERROR">שגיאות בלבד</option>
+          </select>
+        </label>
+        <label>קטגוריה
+          <select id="logs-cat"><option value="">כל הקטגוריות</option></select>
+        </label>
+        <label class="grow">חיפוש
+          <input id="logs-q" type="search" placeholder="קוד, נתיב, סוג שגיאה…" autocomplete="off">
+        </label>
+        <label class="switch compact" title="רענון כל 5 שניות">
+          <input id="logs-live" type="checkbox" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span>חי</span>
+        </label>
+        <button type="submit" class="primary">רענון</button>
+      </form>
+
+      <div id="logs-scope" class="logs-scope" hidden></div>
+
+      <details class="logs-demo">
+        <summary>לייצר אירועים לדוגמה</summary>
+        <p class="muted">כל כפתור שולח בקשה אמיתית לשרת, והאירוע שנוצר מופיע ברשימה.</p>
+        <div class="demo-buttons">
+          <button type="button" class="link" data-demo="ok">שאלה רגילה (SUCCESS)</button>
+          <button type="button" class="link" data-demo="inject">ניסיון injection (SECURITY)</button>
+          <button type="button" class="link" data-demo="invalid">קלט לא תקין (422)</button>
+          <button type="button" class="link" data-demo="missing">שיחה שלא קיימת (404)</button>
+        </div>
+      </details>
+
+      <ol id="logs-list" class="logs-list" aria-live="polite"></ol>
+      <p id="logs-foot" class="muted logs-foot"></p>
+    </section>
+
     <!-- 5. Documents -->
     <section id="tab-docs" class="tab-panel" role="tabpanel" hidden>
       <div class="page-head">
@@ -650,21 +723,34 @@ WHERE city = :city
   <dialog id="mail-dialog" class="reader mail-dialog" aria-labelledby="mail-h">
     <header class="reader-head">
       <div>
-        <h3 id="mail-h">שליחת סיכום השיחה במייל</h3>
+        <h3 id="mail-h">שליחת סיכום למייל</h3>
         <p id="mail-meta" class="reader-meta"></p>
       </div>
       <form method="dialog"><button class="close" aria-label="סגירה">×</button></form>
     </header>
     <div class="reader-body mail-body">
-      <label class="field">למי לשלוח
-        <input id="mail-to" type="email" autocomplete="email" placeholder="name@example.com" dir="ltr">
-      </label>
-      <textarea id="mail-text" readonly aria-label="הסיכום"></textarea>
+      <ol class="mail-steps">
+        <li>הסוכן קורא את כל השאלות והתשובות בשיחה.</li>
+        <li>הוא כותב סיכום קצר של עיקרי הדברים, רק מתוך התשובות.</li>
+        <li>עותק נשלח למייל שתכתבו כאן: הסיכום, כל שאלה עם התשובה שלה, והמקורות.</li>
+      </ol>
+      <form id="mail-form" class="mail-form" novalidate>
+        <label for="mail-to" class="mail-label">המייל האישי שלך</label>
+        <div class="mail-row">
+          <input id="mail-to" type="email" autocomplete="email" inputmode="email" placeholder="name@example.com" dir="ltr" required>
+          <button type="submit" class="primary" id="mail-send">שליחת הסיכום</button>
+        </div>
+        <p id="mail-status" class="mail-status" role="status" hidden></p>
+      </form>
+      <details id="mail-preview" class="mail-preview">
+        <summary>תצוגה מקדימה של הסיכום</summary>
+        <textarea id="mail-text" readonly aria-label="הסיכום"></textarea>
+        <div class="mail-actions">
+          <button type="button" class="link" id="mail-copy">העתקת הסיכום</button>
+          <button type="button" class="link" id="mail-open">פתיחה באפליקציית המייל שלי</button>
+        </div>
+      </details>
       <p id="mail-note" class="muted"></p>
-      <div class="mail-actions">
-        <button type="button" class="primary" id="mail-open">פתיחה באפליקציית המייל</button>
-        <button type="button" class="link" id="mail-copy">העתקת הסיכום</button>
-      </div>
     </div>
   </dialog>
 
@@ -681,6 +767,7 @@ WHERE city = :city
       <button role="tab" aria-selected="false" data-tab="search"><span class="tile t-search"><svg aria-hidden="true"><use href="#i-search"/></svg></span><span class="tab-label">חיפוש</span></button>
       <button role="tab" aria-selected="false" data-tab="tokens"><span class="tile t-tokens"><svg aria-hidden="true"><use href="#i-hash"/></svg></span><span class="tab-label">טוקנים</span></button>
       <button role="tab" aria-selected="false" data-tab="evals"><span class="tile t-evals"><svg aria-hidden="true"><use href="#i-chart"/></svg></span><span class="tab-label">Evals</span></button>
+      <button role="tab" aria-selected="false" data-tab="logs"><span class="tile t-logs"><svg aria-hidden="true"><use href="#i-pulse"/></svg></span><span class="tab-label">לוגים</span></button>
   </nav>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
