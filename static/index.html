@@ -718,7 +718,7 @@ WHERE city = :city
       </div>
 
       <div id="docs-layout" class="docs-layout" hidden>
-        <aside class="docs-side">
+        <div class="docs-side">
           <div class="folder-bar">
             <button type="button" id="back-to-folders" class="back-btn"><svg aria-hidden="true"><use href="#i-back"/></svg>כל התיקיות</button>
             <h3 id="folder-title" class="folder-title"></h3>
@@ -748,8 +748,8 @@ WHERE city = :city
           </section>
 
           <ul id="docs-list" class="docs-list" aria-label="מסמכים בתיקייה"></ul>
-        </aside>
-        <div id="doc-view" class="doc-view"><p class="empty">בחרו מסמך מהרשימה.</p></div>
+        </div>
+        <div id="doc-view" class="doc-view" hidden></div>
       </div>
     </section>
   </main>

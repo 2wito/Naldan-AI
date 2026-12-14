@@ -1055,13 +1055,18 @@ async function openFolder(name) {
     $("#upload-max").textContent = limits.max_upload_mb;
     $("#upload-quota").textContent = `הועלו ${limits.uploaded_docs} מתוך ${limits.max_uploaded_docs} קבצים אפשריים באתר.`;
   }
-  $("#doc-view").innerHTML = writable && !f.documents
-    ? `<div class="folder-empty"><h3>${esc(name)}</h3><p>התיקייה ריקה. העלו חוזים מהטופס שבצד, וה-AI יקרא אותם, יחלץ שדות ויתייג אותם.</p></div>`
-    : `<p class="empty">בחרו מסמך מהרשימה.</p>`;
+  closeDoc(false);
   await loadDocs(name);
-  // Wide screens: show the first document right away, so the page is not half empty.
-  const first = $("#docs-list .doc-pick");
-  if (first && matchMedia("(min-width: 1024px)").matches) showDoc(first.dataset.id);
+}
+
+// A folder shows its files as cards. Picking one opens it in the same place, with a way back.
+function closeDoc(focus = true) {
+  const id = $("#docs-layout").dataset.doc;
+  $("#docs-layout").classList.remove("doc-open");
+  delete $("#docs-layout").dataset.doc;
+  $("#doc-view").hidden = true;
+  $("#doc-view").innerHTML = "";
+  if (focus && id) $(`#docs-list .doc-pick[data-id="${CSS.escape(id)}"]`)?.focus();
 }
 
 function originalLabel(d) {
@@ -1077,8 +1082,9 @@ async function loadDocs(collection) {
   try {
     const docs = await api(`/documents?collection=${encodeURIComponent(collection)}`);
     listDocs = Object.fromEntries(docs.map((d) => [d.id, d]));
-    $("#docs-list").innerHTML = docs.map((d) => `<li><button type="button" class="doc-pick" data-id="${esc(d.id)}">
-      <span class="t">${kindTag(d)}${esc(d.title)}</span>
+    $("#docs-list").innerHTML = docs.map((d) => `<li class="file-card"><button type="button" class="doc-pick" data-id="${esc(d.id)}">
+      <span class="fc-top"><span class="file-ico" aria-hidden="true"><svg><use href="#i-doc"/></svg></span>${kindTag(d)}</span>
+      <span class="t">${esc(d.title)}</span>
       <span class="m"><span>${esc(DOC_TYPES[d.doc_type] || d.doc_type)}</span>${d.language ? `<span>${esc(LANGS[d.language] || d.language)}</span>` : ""}
         <span>${d.chunks} קטעים</span>
         ${d.suspicious_chunks ? `<span class="tag danger">${d.suspicious_chunks} חשוד</span>` : ""}
@@ -1088,7 +1094,7 @@ async function loadDocs(collection) {
       <span class="doc-quick">
         <button type="button" data-view="original" data-id="${esc(d.id)}" ${d.original ? "" : 'disabled title="הקובץ המקורי לא נשמר (הועלה לפני שהאתר שמר מקורות)"'}>${originalLabel(d)}</button>
         <button type="button" data-view="text" data-id="${esc(d.id)}">הטקסט שה-AI קרא</button>
-      </span></li>`).join("") || `<li class="empty-li">אין עדיין מסמכים בתיקייה.</li>`;
+      </span></li>`).join("") || `<li class="empty-li"><b>התיקייה ריקה</b>${$("#upload-box").hidden ? "" : "גררו קבצים לתיבה שלמעלה, וה-AI יקרא אותם, יחלץ שדות ויתייג אותם."}</li>`;
     $$("#docs-list .doc-pick").forEach((b) => b.addEventListener("click", () => showDoc(b.dataset.id)));
     $$("#docs-list .doc-quick button").forEach((b) => b.addEventListener("click", () => openReader(listDocs[b.dataset.id], b.dataset.view)));
   } catch (err) {
@@ -1209,8 +1215,17 @@ function fieldValue(key, v, currency) {
   return String(v);
 }
 
+function quoteCell(q) {
+  if (!q) return "";
+  return q.length > 160 ? `<div class="q-clamp" title="לחצו להצגת הציטוט המלא">${esc(q)}</div>` : esc(q);
+}
+
 async function showDoc(id) {
-  $$("#docs-list .doc-pick").forEach((b) => b.setAttribute("aria-current", String(b.dataset.id === id)));
+  $("#docs-layout").classList.add("doc-open");
+  $("#docs-layout").dataset.doc = id;
+  $("#doc-view").hidden = false;
+  $("#doc-view").innerHTML = `<p class="empty">טוען…</p>`;
+  $("#docs-layout").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   delete docCache[id];
   const doc = await getDoc(id);
   const upload = doc.source === "upload";
@@ -1220,10 +1235,10 @@ async function showDoc(id) {
   const rows = Object.entries(f).map(([k, item]) => `<tr>
       <td>${esc(FIELD_LABELS[k] || k)}</td>
       <td class="val">${esc(fieldValue(k, item.value, currency))}</td>
-      <td class="quote" dir="auto">${esc(item.quote || "")}</td>
+      <td class="quote" dir="auto">${quoteCell(item.quote)}</td>
       <td>${item.verified ? '<span class="tag good">נמצא בטקסט</span>' : '<span class="tag warn">לא אומת</span>'}</td></tr>`).join("")
     + other.map((o) => `<tr><td>${esc(o.name)}</td><td class="val">${esc(o.value)}</td>
-      <td class="quote" dir="auto">${esc(o.quote || "")}</td>
+      <td class="quote" dir="auto">${quoteCell(o.quote)}</td>
       <td>${o.verified ? '<span class="tag good">נמצא בטקסט</span>' : '<span class="tag warn">לא אומת</span>'}</td></tr>`).join("");
   const steps = upload && doc.processing ? doc.processing.steps : [];
   const stepTxt = {
@@ -1233,7 +1248,9 @@ async function showDoc(id) {
     chunk: (x) => `חלוקה לקטעים: ${x.strategy === "sections" ? "לפי סעיפים" : "לפי פסקאות (לא נמצאו כותרות)"}, ${x.chunks} קטעים, ${num(fmt.int(x.tokens))} טוקנים${x.suspicious ? `, <span class="tag danger">${x.suspicious} חשודים</span>` : ""}`,
     embed: (x) => `Embeddings: ${num(esc(x.model))}, ${num(fmt.int(x.tokens))} טוקנים, ${num(fmt.usd(x.cost_usd))}, ${num(fmt.ms(x.ms))}`,
   };
+  if ($("#docs-layout").dataset.doc !== id) return;  // another file was picked meanwhile
   $("#doc-view").innerHTML = `
+    <button type="button" class="back-btn" id="back-to-files"><svg aria-hidden="true"><use href="#i-back"/></svg>כל הקבצים ב${esc(folderName(doc.collection))}</button>
     <header class="doc-head">
       <h3>${esc(doc.title)}</h3>
       <p class="doc-meta">${esc(DOC_TYPES[doc.doc_type] || doc.doc_type)} · ${esc(folderName(doc.collection))}${doc.language ? ` · ${esc(LANGS[doc.language] || doc.language)}` : ""}${doc.filename ? ` · <span class="num">${esc(doc.filename)}</span>` : ""}</p>
@@ -1261,6 +1278,8 @@ async function showDoc(id) {
       <p dir="auto">${esc(c.content)}</p>
       <details><summary>טקסט החיפוש (טוקנים + וריאנטים)</summary>${esc(c.search_text)}</details>
     </article>`).join("")}`;
+  $("#back-to-files").addEventListener("click", () => closeDoc());
+  $$("#doc-view .q-clamp").forEach((q) => q.addEventListener("click", () => q.classList.toggle("open")));
   $("#ask-doc").addEventListener("click", () => askAbout(doc.collection, doc.id));
   $("#read-doc").addEventListener("click", () => openReader(doc, "text"));
   $("#view-original").addEventListener("click", () => openReader(doc, "original"));
