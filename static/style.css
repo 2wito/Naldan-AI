@@ -1118,3 +1118,46 @@ dialog.mail-dialog { width: min(680px, 94vw); height: auto; max-height: 90dvh; }
   .chat-layout.rail-open #new-chat { display: none; }  /* the rail has "שיחה חדשה" */
 }
 .chat-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------------------------------------------------------- web toggle explanation */
+.web-explain { margin: -2px 0 2px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.web-explain:empty { display: none; }
+.web-explain b { color: var(--ink-2); font-weight: 600; }
+.web-explain.on { color: var(--ink-2); padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, #0A84FF 10%, transparent); }
+.web-explain.on b { color: #0A84FF; }
+
+/* ---------------------------------------------------------------- original file / extracted text */
+.docs-list li { padding-bottom: 6px; }
+.docs-list .doc-quick { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 10px 4px; }
+.docs-list .doc-quick button {
+  width: auto; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 500;
+  background: var(--fill-2); color: var(--primary); border: 0; cursor: pointer;
+}
+.docs-list .doc-quick button:hover { background: var(--primary-soft); }
+.docs-list .doc-quick button:disabled { color: var(--muted); cursor: not-allowed; background: var(--fill-2); opacity: .6; }
+.docs-list .doc-quick button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }
+.doc-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
+.reader-views { flex: none; }
+.reader-views button:disabled { opacity: .45; cursor: not-allowed; }
+.reader-explain { margin: 0; padding: 10px 22px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--sep); }
+.reader-original { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--fill-2); }
+.reader-original[hidden], .reader-body[hidden] { display: none; }
+.orig-frame { flex: 1; width: 100%; min-height: 60vh; border: 0; background: #fff; }
+.orig-image { flex: 1; overflow: auto; padding: 16px; display: grid; place-items: start center; }
+.orig-image img { max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 1px 4px rgba(0, 0, 0, .15); background: #fff; }
+.orig-empty { flex: 1; display: grid; place-items: center; padding: 30px; text-align: center; color: var(--muted); }
+.orig-empty p { max-width: 46ch; }
+.orig-links { display: flex; gap: 18px; justify-content: center; margin: 0; padding: 10px; font-size: 13px; border-top: 1px solid var(--sep); background: var(--surface, var(--card)); }
+.reader-head > .reader-views { flex: none; min-width: auto; }
+@media (max-width: 640px) {
+  .reader-head { flex-wrap: wrap; row-gap: 10px; padding: 14px 16px 12px; }
+  .reader-head h3 { font-size: 17px; }
+  .reader-head > .reader-views { order: 3; flex: 1 1 100%; }
+  .reader-views button { flex: 1; }
+  .reader-explain { padding: 8px 16px; }
+}
+.reader-views { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--fill); }
+.reader-views button { height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: none; cursor: pointer; font-size: 13px; font-weight: 500; white-space: nowrap; transition: background 0.2s var(--ease); }
+.reader-views button[aria-pressed="true"] { background: var(--thumb); box-shadow: 0 3px 8px rgb(0 0 0 / 0.12), 0 1px 1px rgb(0 0 0 / 0.04); font-weight: 600; }
+.reader-views button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }

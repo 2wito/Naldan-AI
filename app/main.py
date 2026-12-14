@@ -2,6 +2,7 @@
 import logging
 import time
 import uuid
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -10,7 +11,7 @@ import re
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -126,7 +127,8 @@ def config():
         "modes": MODES,
         "web_search": {"enabled": settings.web_search_enabled, "configured": settings.web_search_configured,
                        "paused": settings.web_search_configured and not settings.web_search_on,
-                       "server": mcp_web.server_host(), "tool": settings.web_mcp_tool},
+                       "server": mcp_web.server_host(), "tool": settings.web_mcp_tool,
+                       "domains": mcp_web.PREFERRED_DOMAINS},
         "mail": {"enabled": mailer.configured(), "via": mailer.backend()},
         "deployment": deployment_info(),
     }
@@ -351,7 +353,7 @@ def documents(collection: str | None = None):
         rows = conn.execute(
             """SELECT d.id, d.title, d.doc_type, count(c.id), coalesce(sum(c.token_count), 0),
                       count(*) FILTER (WHERE c.suspicious), coalesce(sum(c.pii_count), 0),
-                      d.collection, d.source, d.language, d.tags, d.filename
+                      d.collection, d.source, d.language, d.tags, d.filename, d.original IS NOT NULL
                FROM documents d LEFT JOIN chunks c ON c.doc_id = d.id
                WHERE %(c)s::text IS NULL OR d.collection = %(c)s::text
                GROUP BY d.id ORDER BY d.collection, d.source, d.id""",
@@ -359,7 +361,68 @@ def documents(collection: str | None = None):
         ).fetchall()
     keys = ["id", "title", "doc_type", "chunks", "tokens", "suspicious_chunks", "pii_count",
             "collection", "source", "language", "tags", "filename"]
-    return [dict(zip(keys, r)) for r in rows]
+    return [{**dict(zip(keys, r[:-1])), "original": original_kind(r[8], r[11], r[12])} for r in rows]
+
+
+# What the original file is, for the viewer: pdf / image / word / text, or None when it was not kept
+# (files uploaded before originals were stored).
+ORIGINAL_TYPES = {
+    ".pdf": ("pdf", "application/pdf"),
+    ".png": ("image", "image/png"),
+    ".jpg": ("image", "image/jpeg"),
+    ".jpeg": ("image", "image/jpeg"),
+    ".docx": ("word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ".txt": ("text", "text/plain"),
+    ".md": ("text", "text/plain"),
+}
+
+
+def _ext(filename: str | None) -> str:
+    name = (filename or "").lower()
+    return name[name.rfind("."):] if "." in name else ""
+
+
+def original_kind(source: str, filename: str | None, stored: bool) -> str | None:
+    if source == "seed":
+        return "text"
+    if not stored:
+        return None
+    return ORIGINAL_TYPES.get(_ext(filename), (None, None))[0]
+
+
+@api.get("/documents/{doc_id}/original")
+def document_original(doc_id: str, download: bool = False):
+    """The file exactly as it was uploaded. Served with its own type, never sniffed, and sandboxed
+    (except PDF, which the browser's PDF viewer cannot show inside a sandbox; it has no scripts we allow)."""
+    with db.pool().connection() as conn:
+        row = conn.execute("SELECT source, filename, original FROM documents WHERE id = %s", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "המסמך לא נמצא")
+    source, filename, data = row
+    if source == "seed":
+        path = (DOCS_DIR / f"{doc_id}.md").resolve()
+        if path.parent != DOCS_DIR.resolve() or not path.exists():
+            raise HTTPException(404, "הקובץ המקורי לא נמצא")
+        data, filename = path.read_bytes(), f"{doc_id}.md"
+    if data is None:
+        raise HTTPException(404, "הקובץ המקורי לא נשמר: הוא הועלה לפני שהאתר התחיל לשמור קבצים מקוריים. אפשר להעלות אותו שוב.")
+    kind, mime = ORIGINAL_TYPES.get(_ext(filename), (None, "application/octet-stream"))
+    data = bytes(data)
+    if kind == "text":  # text files may be old Windows Hebrew: tell the browser which one
+        try:
+            data.decode("utf-8")
+            mime = "text/plain; charset=utf-8"
+        except UnicodeDecodeError:
+            mime = "text/plain; charset=windows-1255"
+    disposition = "attachment" if download or kind == "word" else "inline"
+    headers = {
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename or doc_id)}",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=300",
+    }
+    if kind != "pdf":
+        headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
+    return Response(content=data, media_type=mime, headers=headers)
 
 
 @api.get("/documents/{doc_id}")
@@ -367,7 +430,7 @@ def document(doc_id: str):
     with db.pool().connection() as conn:
         doc = conn.execute(
             """SELECT id, title, doc_type, collection, source, filename, language, summary, tags,
-                      fields, processing FROM documents WHERE id = %s""",
+                      fields, processing, original IS NOT NULL FROM documents WHERE id = %s""",
             (doc_id,),
         ).fetchone()
         if not doc:
@@ -380,7 +443,8 @@ def document(doc_id: str):
     dkeys = ["id", "title", "doc_type", "collection", "source", "filename", "language", "summary", "tags",
              "fields", "processing"]
     ckeys = ["id", "section", "heading", "content", "token_count", "suspicious", "pii_count", "search_text"]
-    return {**dict(zip(dkeys, doc)), "chunks": [dict(zip(ckeys, c)) for c in chunks]}
+    return {**dict(zip(dkeys, doc[:-1])), "original": original_kind(doc[4], doc[5], doc[11]),
+            "chunks": [dict(zip(ckeys, c)) for c in chunks]}
 
 
 @api.get("/documents/{doc_id}/text")

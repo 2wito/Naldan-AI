@@ -185,6 +185,19 @@ check("reader: uploaded document text", status(r, 200) and len(r.json().get("tex
 r = c.get(f"{API}/documents/lease_ahuza_120/text")
 check("reader: seed document text", status(r, 200) and "7,800" in r.json().get("text", ""), r.text[:120])
 check("reader: unknown document 404", status(c.get(f"{API}/documents/nope_x/text"), 404))
+if doc_id:
+    r = c.get(f"{API}/documents/{doc_id}/original")
+    check("original: uploaded file returned byte for byte", status(r, 200) and r.content == LEASE, str(r.status_code))
+    check("original: sandboxed and not sniffed", "sandbox" in r.headers.get("content-security-policy", "")
+          and r.headers.get("x-content-type-options") == "nosniff")
+if uid:
+    kind = c.get(f"{API}/documents/{uid}").json().get("original")
+    r = c.get(f"{API}/documents/{uid}/original")
+    check(f"original: sample file ({kind}) served", status(r, 200) and len(r.content) > 100, str(r.status_code))
+check("original: seed document served", status(c.get(f"{API}/documents/lease_ahuza_120/original"), 200))
+check("original: unknown document 404", status(c.get(f"{API}/documents/nope_x/original"), 404))
+cfg = c.get(API + "/config").json().get("web_search", {})
+check("web search: listed sites for the explanation", (not cfg.get("enabled")) or "madlan.co.il" in cfg.get("domains", []), str(cfg))
 RENAMED = FOLDER + "-renamed"
 c.delete(f"{API}/collections/{RENAMED}")
 r = c.patch(f"{API}/collections/{FOLDER}", json={"name": RENAMED})

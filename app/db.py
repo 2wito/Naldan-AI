@@ -68,6 +68,8 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS fields     JSONB NOT NULL DEFAULT
 -- Full text of uploads, so they can be re-chunked/re-embedded if the embedding model changes.
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS raw_text   TEXT;
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS sha256     TEXT;
+-- The uploaded file as it was (PDF, image, Word, text), for "view the original". Max 5MB a file.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS original   BYTEA;
 -- How the upload was processed (parser, chunking, tokens, cost): shown in the UI.
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS processing JSONB;
 CREATE INDEX IF NOT EXISTS documents_collection_idx ON documents (collection);

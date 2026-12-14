@@ -127,11 +127,12 @@ from tests.test_mcp_web import web  # noqa: E402,F401  (fixture: fake MCP search
 
 
 def test_web_toggle_answers_from_the_web_with_url_citation(client, web):
-    web()
+    seen = web()
     q = "מה השכירות הממוצעת בשכונת חרוזים ברמת גן?"
-    off = ask(client, q)
+    off = ask(client, q)   # the server has a key, but the toggle is off: nothing leaves for the internet
     assert off["trace"]["web_search"] is False
     assert not any(s.get("name") == "web_search" for s in off["trace"]["steps"])
+    assert len(seen) == 0
     on = ask(client, q, web=True)
     assert on["trace"]["web_search"] is True
     step = next(s for s in on["trace"]["steps"] if s.get("name") == "web_search")

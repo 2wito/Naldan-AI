@@ -136,6 +136,8 @@ async function loadHeader() {
       : w.paused ? "החיפוש באינטרנט מוכן, אבל מושבת כרגע בשרת (WEB_SEARCH_ON)"
       : "חיפוש באינטרנט לא מוגדר בשרת: חסר מפתח (WEB_MCP_KEY)";
     $("#web-switch").classList.toggle("off", !w.enabled);
+    webInfo = w;
+    explainWeb();
     $$('.chip[data-web]').forEach((c) => { c.hidden = !w.enabled; });
     const wc = document.querySelector('[data-how="web_cell"]');
     if (wc) wc.textContent = w.enabled ? `פעיל: ${w.server}, כלי ${w.tool}`
@@ -209,8 +211,26 @@ async function fillHow(cfg) {
 // ---------------------------------------------------------------- chat
 const tempInput = $("#temperature");
 tempInput.addEventListener("input", () => ($("#temp-val").textContent = tempInput.value));
+// The toggle is the only way the agent reaches the internet: off = answers only from the documents chosen in "שואלים על".
+let webInfo = {};
+function explainWeb() {
+  const el = $("#web-explain");
+  const sites = (webInfo.domains || []).join(", ");
+  const scope = $("#scope-collection") && $("#scope-collection").selectedOptions[0]
+    ? $("#scope-collection").selectedOptions[0].textContent.replace(/\s*\(\d+\)$/, "") : "המסמכים";
+  if (!webInfo.enabled) {
+    el.textContent = webInfo.paused ? "חיפוש באינטרנט מושבת כרגע בשרת. התשובות רק מהמסמכים." : "";
+    el.className = "web-explain";
+    return;
+  }
+  el.className = `web-explain ${$("#web").checked ? "on" : ""}`;
+  el.innerHTML = $("#web").checked
+    ? `<b>מחפש גם באינטרנט:</b> דרך שרת MCP (${esc(webInfo.server || "")}), קודם באתרי נדל"ן: <span dir="ltr">${esc(sites)}</span>. כל מקור מסומן בתשובה, ומספרים מהאינטרנט אינם נתון רשמי.`
+    : `<b>כבוי:</b> התשובות רק מהמסמכים (${esc(scope)}). הדליקו כדי שהסוכן יחפש גם באינטרנט, דרך MCP באתרי נדל"ן כמו מדלן ויד2.`;
+}
 $("#web").addEventListener("change", (e) => {
   $("#web-state").textContent = e.target.checked ? "פעיל" : "כבוי";
+  explainWeb();
 });
 $("#defenses").addEventListener("change", (e) => {
   $("#defenses-state").textContent = e.target.checked ? "פעילות" : "כבויות";
@@ -1002,15 +1022,21 @@ async function openFolder(name) {
 async function loadDocs(collection) {
   try {
     const docs = await api(`/documents?collection=${encodeURIComponent(collection)}`);
-    $("#docs-list").innerHTML = docs.map((d) => `<li><button type="button" data-id="${esc(d.id)}">
+    listDocs = Object.fromEntries(docs.map((d) => [d.id, d]));
+    $("#docs-list").innerHTML = docs.map((d) => `<li><button type="button" class="doc-pick" data-id="${esc(d.id)}">
       <span class="t">${esc(d.title)}</span>
       <span class="m"><span>${esc(DOC_TYPES[d.doc_type] || d.doc_type)}</span>${d.language ? `<span>${esc(LANGS[d.language] || d.language)}</span>` : ""}
         <span>${d.chunks} קטעים</span>
         ${d.suspicious_chunks ? `<span class="tag danger">${d.suspicious_chunks} חשוד</span>` : ""}
         ${d.pii_count ? `<span class="tag warn">PII ${d.pii_count}</span>` : ""}</span>
       ${(d.tags || []).length ? `<span class="m tags">${d.tags.slice(0, 4).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</span>` : ""}
-      </button></li>`).join("") || `<li class="empty-li">אין עדיין מסמכים בתיקייה.</li>`;
-    $$("#docs-list button").forEach((b) => b.addEventListener("click", () => showDoc(b.dataset.id)));
+      </button>
+      <span class="doc-quick">
+        <button type="button" data-view="original" data-id="${esc(d.id)}" ${d.original ? "" : 'disabled title="הקובץ המקורי לא נשמר (הועלה לפני שהאתר שמר מקורות)"'}>${ORIGINAL_LABEL[d.original] || "מקור"}</button>
+        <button type="button" data-view="text" data-id="${esc(d.id)}">הטקסט שה-AI קרא</button>
+      </span></li>`).join("") || `<li class="empty-li">אין עדיין מסמכים בתיקייה.</li>`;
+    $$("#docs-list .doc-pick").forEach((b) => b.addEventListener("click", () => showDoc(b.dataset.id)));
+    $$("#docs-list .doc-quick button").forEach((b) => b.addEventListener("click", () => openReader(listDocs[b.dataset.id], b.dataset.view)));
   } catch (err) {
     $("#docs-list").innerHTML = `<li class="miss">שגיאה: ${esc(err.message)}</li>`;
   }
@@ -1145,7 +1171,7 @@ $("#samples-btn").addEventListener("click", async () => {
     skipReason: f.requires_ocr && !info.ocr ? "דורש OCR (Azure Document Intelligence), לא מוגדר בסביבה הזו" : null,
     send: () => api(`/samples/${encodeURIComponent(f.name)}`, { name: info.folder }),
   })));
-  const first = $("#docs-list button");
+  const first = $("#docs-list .doc-pick");
   if (first) showDoc(first.dataset.id);
 });
 
@@ -1159,7 +1185,7 @@ function fieldValue(key, v, currency) {
 }
 
 async function showDoc(id) {
-  $$("#docs-list button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.id === id)));
+  $$("#docs-list .doc-pick").forEach((b) => b.setAttribute("aria-current", String(b.dataset.id === id)));
   delete docCache[id];
   const doc = await getDoc(id);
   const upload = doc.source === "upload";
@@ -1189,7 +1215,8 @@ async function showDoc(id) {
       ${(doc.tags || []).length ? `<p class="tags">${doc.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</p>` : ""}
       <div class="doc-actions">
         <button type="button" class="primary" id="ask-doc">שאלו על המסמך הזה</button>
-        <button type="button" class="secondary-pill" id="read-doc"><svg aria-hidden="true"><use href="#i-doc"/></svg>קריאת המסמך</button>
+        <button type="button" class="secondary-pill" id="view-original" ${doc.original ? "" : 'disabled title="הקובץ המקורי לא נשמר: הועלה לפני שהאתר התחיל לשמור מקורות"'}><svg aria-hidden="true"><use href="#i-doc"/></svg>${ORIGINAL_LABEL[doc.original] || "הקובץ המקורי"}</button>
+        <button type="button" class="secondary-pill" id="read-doc"><svg aria-hidden="true"><use href="#i-doc"/></svg>הטקסט שה-AI קרא</button>
         ${upload ? '<button type="button" class="link danger" id="delete-doc">מחיקת המסמך</button>' : ""}
       </div>
     </header>
@@ -1209,7 +1236,8 @@ async function showDoc(id) {
       <details><summary>טקסט החיפוש (טוקנים + וריאנטים)</summary>${esc(c.search_text)}</details>
     </article>`).join("")}`;
   $("#ask-doc").addEventListener("click", () => askAbout(doc.collection, doc.id));
-  $("#read-doc").addEventListener("click", () => openReader(doc));
+  $("#read-doc").addEventListener("click", () => openReader(doc, "text"));
+  $("#view-original").addEventListener("click", () => openReader(doc, "original"));
   $("#delete-doc")?.addEventListener("click", async () => {
     if (!confirm(`למחוק את "${doc.title}"? אי אפשר לבטל את זה.`)) return;
     try {
@@ -1236,11 +1264,52 @@ function readerHtml(text) {
   }).join("");
 }
 let readerDoc = null;
-async function openReader(doc) {
+let readerOf = null;
+let listDocs = {};
+const ORIGINAL_LABEL = { pdf: "ה-PDF המקורי", image: "התמונה המקורית", word: "קובץ ה-Word", text: "הקובץ המקורי" };
+const READER_EXPLAIN = {
+  original: "הקובץ בדיוק כפי שהועלה, לפני שה-AI נגע בו.",
+  text: "הטקסט שהמערכת חילצה מהקובץ (ובקובץ סרוק: מה שה-OCR קרא). ממנו נבנו הקטעים והוקטורים, ועליו הסוכן עונה.",
+};
+
+function setReaderView(view) {
+  if (view === "original" && !readerOf.original) view = "text";
+  $$("#reader-views button").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.view === view));
+    if (b.dataset.view === "original") b.disabled = !readerOf.original;
+  });
+  $("#reader-original").hidden = view !== "original";
+  $("#reader-body").hidden = view !== "text";
+  $("#reader-download").hidden = view !== "text";
+  $("#reader-explain").textContent = READER_EXPLAIN[view];
+  if (view === "original") showOriginal();
+}
+
+function showOriginal() {
+  const box = $("#reader-original");
+  if (box.dataset.for === readerOf.id) return;  // already loaded
+  box.dataset.for = readerOf.id;
+  const url = `/api/documents/${encodeURIComponent(readerOf.id)}/original`;
+  const kind = readerOf.original;
+  const title = esc(readerOf.title);
+  const viewer = kind === "image" ? `<div class="orig-image"><img src="${url}" alt="${title}"></div>`
+    : kind === "word" ? `<div class="orig-empty"><p>דפדפנים לא מציגים קבצי Word. אפשר להוריד את הקובץ המקורי ולפתוח אותו ב-Word, או לעבור ל"הטקסט שה-AI קרא".</p></div>`
+    : `<iframe class="orig-frame" src="${url}" title="${title}"></iframe>`;
+  box.innerHTML = `${viewer}
+    <p class="orig-links"><a href="${url}" target="_blank" rel="noopener">פתיחה בלשונית חדשה</a><a href="${url}?download=true">הורדת הקובץ המקורי</a></p>`;
+}
+
+$$("#reader-views button").forEach((b) => b.addEventListener("click", () => setReaderView(b.dataset.view)));
+
+async function openReader(doc, view = "text") {
   const dlg = $("#reader");
+  readerOf = doc;
+  $("#reader-original").dataset.for = "";
+  $("#reader-original").innerHTML = "";
   $("#reader-title").textContent = doc.title;
   $("#reader-meta").textContent = "טוען…";
   $("#reader-body").innerHTML = "";
+  setReaderView(view);
   dlg.showModal();
   try {
     readerDoc = await api(`/documents/${encodeURIComponent(doc.id)}/text`);
@@ -1265,6 +1334,12 @@ $("#reader-download").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $("#reader").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+// The close event comes a moment later: do not clear a file that was opened again in the meantime.
+$("#reader").addEventListener("close", () => {
+  if ($("#reader").open) return;
+  $("#reader-original").innerHTML = "";  // stops the PDF viewer
+  $("#reader-original").dataset.for = "";
+});
 
 // ---------------------------------------------------------------- chat scope
 async function fillScopeFolders() {
@@ -1297,7 +1372,7 @@ function updateSamples() {
   $("#demo-samples").hidden = uploaded;
 }
 
-$("#scope-collection").addEventListener("change", (e) => fillScopeDocs(e.target.value));
+$("#scope-collection").addEventListener("change", (e) => { fillScopeDocs(e.target.value); explainWeb(); });
 $("#scope-doc").addEventListener("change", updateSamples);
 
 async function askAbout(collection, docId) {

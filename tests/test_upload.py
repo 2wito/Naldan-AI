@@ -437,3 +437,97 @@ def test_index_fills_site_url_for_link_previews():
     assert 'content="https://example.test/og.png"' in r.text and "__SITE_URL__" not in r.text
     r = TestClient(app).get("/", headers={"host": "evil.test\"><script>"})
     assert "<script>\"" not in r.text and "evil.test\"" not in r.text
+
+
+# --- the original file, as uploaded ---------------------------------------------------------
+@pytest.fixture(scope="module")
+def api_client():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as c:
+        yield c
+
+
+def _png() -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    raw = b"\x00\xff\xff\xff"  # one white pixel
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+@requires_db
+def test_original_text_file_is_served_as_uploaded(uploaded, api_client):
+    doc = uploaded[0]
+    r = api_client.get(f"/api/documents/{doc['id']}/original")
+    assert r.status_code == 200 and r.content == EN_LEASE.encode("utf-8")
+    assert r.headers["content-type"].startswith("text/plain")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in r.headers["content-security-policy"]  # nothing in it can run
+    assert r.headers["content-disposition"].startswith("inline")
+    listed = {d["id"]: d for d in api_client.get(f"/api/documents?collection={TEST_COLLECTION}").json()}
+    assert listed[doc["id"]]["original"] == "text"
+    assert api_client.get(f"/api/documents/{doc['id']}").json()["original"] == "text"
+
+
+@requires_db
+def test_original_word_file_downloads(uploaded, api_client):
+    r = api_client.get(f"/api/documents/{uploaded[1]['id']}/original")
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    assert r.headers["content-disposition"].startswith("attachment")  # browsers cannot show .docx
+    assert api_client.get(f"/api/documents/{uploaded[1]['id']}").json()["original"] == "word"
+
+
+@requires_db
+def test_original_image_and_pdf_keep_their_type(api_client):
+    """Stored straight in the DB row: parsing images needs OCR, which the tests do not have."""
+    from app import db
+
+    png = _png()
+    pdf = b"%PDF-1.4\n% test file\n"
+    with db.pool().connection() as conn:
+        for i, (name, data) in enumerate([("photo.png", png), ("scan.pdf", pdf)]):
+            conn.execute("""INSERT INTO documents (id, title, doc_type, collection, source, filename, original)
+                            VALUES (%s, %s, 'other', %s, 'upload', %s, %s) ON CONFLICT (id) DO NOTHING""",
+                         (f"pytest_orig_{i}", name, TEST_COLLECTION, name, data))
+    try:
+        r = api_client.get("/api/documents/pytest_orig_0/original")
+        assert r.content == png and r.headers["content-type"] == "image/png" and "sandbox" in r.headers["content-security-policy"]
+        r = api_client.get("/api/documents/pytest_orig_1/original")
+        assert r.content == pdf and r.headers["content-type"] == "application/pdf"
+        assert "content-security-policy" not in r.headers  # the browser's PDF viewer does not run in a sandbox
+        r = api_client.get("/api/documents/pytest_orig_1/original?download=true")
+        assert r.headers["content-disposition"].startswith("attachment")
+        kinds = {d["id"]: d["original"] for d in api_client.get(f"/api/documents?collection={TEST_COLLECTION}").json()}
+        assert kinds["pytest_orig_0"] == "image" and kinds["pytest_orig_1"] == "pdf"
+    finally:
+        with db.pool().connection() as conn:
+            conn.execute("DELETE FROM documents WHERE id LIKE 'pytest_orig_%'")
+
+
+@requires_db
+def test_original_of_seed_and_missing_documents(api_client):
+    from app import db
+
+    seed = api_client.get("/api/documents?collection=demo").json()[0]
+    assert seed["original"] == "text"
+    r = api_client.get(f"/api/documents/{seed['id']}/original")
+    assert r.status_code == 200 and len(r.content) > 100
+    assert api_client.get("/api/documents/no-such-doc/original").status_code == 404
+    with db.pool().connection() as conn:  # an upload from before originals were kept
+        conn.execute("""INSERT INTO documents (id, title, doc_type, collection, source, filename)
+                        VALUES ('pytest_orig_old', 'old.pdf', 'other', %s, 'upload', 'old.pdf')
+                        ON CONFLICT (id) DO NOTHING""", (TEST_COLLECTION,))
+    try:
+        r = api_client.get("/api/documents/pytest_orig_old/original")
+        assert r.status_code == 404 and "לא נשמר" in r.json()["detail"]
+        assert api_client.get("/api/documents/pytest_orig_old").json()["original"] is None
+    finally:
+        with db.pool().connection() as conn:
+            conn.execute("DELETE FROM documents WHERE id = 'pytest_orig_old'")

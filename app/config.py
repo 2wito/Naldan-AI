@@ -49,7 +49,9 @@ class Settings:
     mail_smtp_host: str = os.getenv("MAIL_SMTP_HOST", "smtp.gmail.com").strip()
     mail_smtp_port: int = int(os.getenv("MAIL_SMTP_PORT", "587"))
     # Paused by default: the code and the key stay ready; WEB_SEARCH_ON=true turns the toggle on.
-    web_search_on: bool = os.getenv("WEB_SEARCH_ON", "false").lower() == "true"
+    # On when a key is set; WEB_SEARCH_ON=false pauses it. Each chat still searches the web only
+    # when the user turns the toggle on (ChatRequest.web).
+    web_search_on: bool = os.getenv("WEB_SEARCH_ON", "true").lower() == "true"
 
     @property
     def web_search_configured(self) -> bool:

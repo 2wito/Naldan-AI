@@ -210,6 +210,7 @@
               <span class="switch-track" aria-hidden="true"></span>
               <span>חיפוש באינטרנט <b id="web-state">לא מוגדר</b></span>
             </label>
+            <p id="web-explain" class="web-explain" aria-live="polite"></p>
             <label class="switch">
               <input id="defenses" type="checkbox" checked>
               <span class="switch-track" aria-hidden="true"></span>
@@ -716,9 +717,15 @@ WHERE city = :city
         <h3 id="reader-title"></h3>
         <p id="reader-meta" class="reader-meta"></p>
       </div>
+      <div class="seg reader-views" id="reader-views" role="group" aria-label="מה להציג">
+        <button type="button" data-view="original" aria-pressed="false">הקובץ המקורי</button>
+        <button type="button" data-view="text" aria-pressed="true">הטקסט שה-AI קרא</button>
+      </div>
       <button type="button" class="link" id="reader-download">הורדה כטקסט</button>
       <form method="dialog"><button class="close" aria-label="סגירה">×</button></form>
     </header>
+    <p id="reader-explain" class="reader-explain"></p>
+    <div id="reader-original" class="reader-original" hidden></div>
     <div id="reader-body" class="reader-body"></div>
   </dialog>
 

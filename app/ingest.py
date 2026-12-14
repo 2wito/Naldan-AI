@@ -211,10 +211,10 @@ def ingest_upload(filename: str, data: bytes, collection: str) -> dict:
     with db.pool().connection() as conn:
         conn.execute(
             """INSERT INTO documents (id, title, doc_type, collection, source, filename, language,
-                   summary, tags, fields, raw_text, sha256, processing)
-               VALUES (%s, %s, %s, %s, 'upload', %s, %s, %s, %s, %s, %s, %s, %s)""",
+                   summary, tags, fields, raw_text, sha256, processing, original)
+               VALUES (%s, %s, %s, %s, 'upload', %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (doc_id, title, extraction["doc_type"], collection, filename, language, extraction["summary"],
-             extraction["tags"], Jsonb(fields_doc), parsed.text, sha, Jsonb(processing)),
+             extraction["tags"], Jsonb(fields_doc), parsed.text, sha, Jsonb(processing), data),
         )
         _insert_chunks(conn, rows, vectors)
     return {"id": doc_id, "title": title, "processing": processing}
