@@ -71,6 +71,25 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS sha256     TEXT;
 -- How the upload was processed (parser, chunking, tokens, cost): shown in the UI.
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS processing JSONB;
 CREATE INDEX IF NOT EXISTS documents_collection_idx ON documents (collection);
+
+-- Chat history. user_key = the signed-in user (Easy Auth) or "anon:<browser id>" while the site is open.
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id              TEXT PRIMARY KEY,
+    user_key        TEXT NOT NULL,
+    title           TEXT,                                   -- a name the user gave; NULL = show the first question
+    first_question  TEXT NOT NULL,
+    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at        TIMESTAMPTZ NOT NULL DEFAULT now()      -- time of the last question
+);
+CREATE INDEX IF NOT EXISTS chat_sessions_user_idx ON chat_sessions (user_key, ended_at DESC);
+CREATE TABLE IF NOT EXISTS chat_turns (
+    id          BIGSERIAL PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    question    TEXT NOT NULL,
+    response    JSONB NOT NULL,                             -- answer, citations and trace (without the raw messages)
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_turns_session_idx ON chat_turns (session_id, id);
 """
 
 _pool: ConnectionPool | None = None

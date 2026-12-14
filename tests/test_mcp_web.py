@@ -64,9 +64,10 @@ def make_server(results=RESULTS, text_format=False, status=200, tool=SEARCH_TOOL
 @pytest.fixture
 def web(monkeypatch):
     from app import agent
-    patched = dataclasses.replace(mcp_web.settings, web_mcp_key=KEY, web_mcp_url="https://mcp.fake.test/mcp/")
+    patched = dataclasses.replace(mcp_web.settings, web_mcp_key=KEY, web_mcp_url="https://mcp.fake.test/mcp/",
+                                  web_search_on=True)
     monkeypatch.setattr(mcp_web, "settings", patched)
-    monkeypatch.setattr(agent, "settings", dataclasses.replace(agent.settings, web_mcp_key=KEY,
+    monkeypatch.setattr(agent, "settings", dataclasses.replace(agent.settings, web_mcp_key=KEY, web_search_on=True,
                                                                web_mcp_url="https://mcp.fake.test/mcp/"))
     mcp_web._tools_cache.update(at=0.0, tools=None)
 

@@ -881,3 +881,37 @@ a.tag.web-tag:hover { text-decoration: underline; }
 
 button.tag.web-retry { cursor: pointer; border: 0; font: inherit; font-size: 12px; color: #fff; background: #0A84FF; }
 button.tag.web-retry:hover { background: #0071e3; }
+
+/* Chat history and e-mail summary */
+.chat-actions { display: flex; align-items: center; gap: 6px; }
+.icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--fill-2); color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+.icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn:hover:not(:disabled) { background: var(--fill-3, var(--line)); }
+.icon-btn:disabled { opacity: .4; cursor: default; }
+.icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--ring); }
+.chat-actions #new-chat { margin-inline-start: 6px; }
+.session-bar { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 -18px; padding: 8px 18px; border-bottom: 1px solid var(--sep); font-size: 13px; }
+.session-bar[hidden] { display: none; }
+.session-title { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-when { color: var(--muted); }
+.rename-input { font: inherit; padding: 4px 10px !important; min-width: 220px; }
+dialog.history-dialog { width: min(640px, 94vw); height: min(80dvh, 760px); }
+.history-list { flex: 1; overflow-y: auto; padding: 8px 12px 20px; }
+.history-item { display: flex; align-items: center; gap: 8px; padding: 4px; border-radius: 14px; }
+.history-item + .history-item { border-top: 1px solid var(--sep); border-radius: 0; }
+.history-item.current { background: color-mix(in srgb, var(--primary) 8%, transparent); border-radius: 14px; }
+.history-open { flex: 1; min-width: 0; text-align: start; background: none; border: 0; padding: 10px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; color: var(--ink); border-radius: 12px; }
+.history-open:hover { background: var(--fill-2); }
+.history-open:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--ring); }
+.history-name { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-when, .history-first { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-actions { display: flex; gap: 10px; flex: none; padding-inline-end: 6px; }
+button.linkish.danger { color: var(--danger); }
+dialog.mail-dialog { width: min(680px, 94vw); height: auto; max-height: 90dvh; }
+.mail-body { display: flex; flex-direction: column; gap: 12px; }
+.mail-body input[type=email] { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font-size: 15px; color: var(--ink); }
+.mail-body input[type=email]:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px var(--ring); }
+#mail-text { min-height: 260px; font-size: 13.5px; line-height: 1.6; resize: vertical; color: var(--ink); white-space: pre-wrap; }
+.mail-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.user a { color: var(--primary); }
+@media (max-width: 640px) { .history-item { flex-direction: column; align-items: stretch; } .history-actions { padding: 0 10px 8px; } }

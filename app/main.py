@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import db, mcp_web
+from app import db, history, mcp_web
 from app.agent import run_chat
 from app.config import DOCS_DIR, ROOT, deployment_info, settings
 from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload
@@ -44,9 +44,26 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Nadlan Copilot", lifespan=lifespan)
 
 
-# --- Auth: App Service Easy Auth injects this header after login -------------
+# --- Auth: App Service Easy Auth injects these headers after login -----------
+# They are trusted only when REQUIRE_AUTH is on, i.e. when Easy Auth sits in front of the app;
+# on an open site anyone could send them.
 def current_user(request: Request) -> str | None:
-    return request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME")
+    return request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME") if settings.require_auth else None
+
+
+CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+
+
+def user_key(request: Request) -> str:
+    """Whose history this is: the signed-in user, or a random id the browser keeps while the site is open."""
+    if settings.require_auth:
+        pid = request.headers.get("X-MS-CLIENT-PRINCIPAL-ID") or request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME")
+        if pid:
+            return "user:" + pid
+    cid = request.headers.get("X-Client-Id", "")
+    if not CLIENT_ID_RE.match(cid):
+        raise HTTPException(status_code=400, detail="חסר מזהה דפדפן (X-Client-Id)")
+    return "anon:" + cid
 
 
 def require_user(request: Request) -> str | None:
@@ -92,8 +109,9 @@ def config():
             "note": "הערכה בלבד – לאמת מול מחירון Azure",
         },
         "modes": MODES,
-        "web_search": {"enabled": settings.web_search_enabled, "server": mcp_web.server_host(),
-                       "tool": settings.web_mcp_tool},
+        "web_search": {"enabled": settings.web_search_enabled, "configured": settings.web_search_configured,
+                       "paused": settings.web_search_configured and not settings.web_search_on,
+                       "server": mcp_web.server_host(), "tool": settings.web_mcp_tool},
         "deployment": deployment_info(),
     }
 
@@ -108,12 +126,63 @@ class ChatRequest(BaseModel):
     collection: str | None = Field(None, max_length=40)
     doc_id: str | None = Field(None, max_length=40)
     web: bool = False  # offer the web_search tool (MCP); ignored if the server has no key
+    session_id: str | None = Field(None, max_length=40)  # continue this chat; empty = a new chat
 
 
 @api.post("/chat")
-def chat(req: ChatRequest):
-    return run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses,
-                    collection=req.collection or None, doc_id=req.doc_id or None, web=req.web)
+def chat(req: ChatRequest, request: Request):
+    res = run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses,
+                   collection=req.collection or None, doc_id=req.doc_id or None, web=req.web)
+    try:  # history must never break the answer itself
+        res["session"] = history.save_turn(user_key(request), req.session_id, req.question, res)
+    except HTTPException:
+        res["session"] = None
+    except Exception:
+        log.exception("saving chat history failed")
+        res["session"] = None
+    return res
+
+
+# --- Chat history, per user ----------------------------------------------------
+@api.get("/sessions")
+def sessions_list(request: Request):
+    return {"sessions": history.list_sessions(user_key(request)), "user": current_user(request)}
+
+
+@api.get("/sessions/{session_id}")
+def session_get(session_id: str, request: Request):
+    key = user_key(request)
+    turns = history.get_turns(key, session_id)
+    if turns is None:
+        raise HTTPException(status_code=404, detail="השיחה לא נמצאה")
+    return {"session": history.get_session(key, session_id), "turns": turns}
+
+
+class RenameRequest(BaseModel):
+    title: str | None = Field(None, max_length=200)
+
+
+@api.patch("/sessions/{session_id}")
+def session_rename(session_id: str, req: RenameRequest, request: Request):
+    s = history.rename(user_key(request), session_id, req.title)
+    if not s:
+        raise HTTPException(status_code=404, detail="השיחה לא נמצאה")
+    return s
+
+
+@api.delete("/sessions/{session_id}")
+def session_delete(session_id: str, request: Request):
+    if not history.delete(user_key(request), session_id):
+        raise HTTPException(status_code=404, detail="השיחה לא נמצאה")
+    return {"deleted": session_id}
+
+
+@api.post("/sessions/{session_id}/summary")
+def session_summary(session_id: str, request: Request):
+    s = history.summary(user_key(request), session_id)
+    if not s:
+        raise HTTPException(status_code=404, detail="השיחה לא נמצאה")
+    return s
 
 
 class SearchRequest(BaseModel):
@@ -366,6 +435,16 @@ def ingest_sample(name: str, req: CollectionRequest):
 
 app.include_router(public)
 app.include_router(api)
+
+
+@app.middleware("http")
+async def revalidate_frontend(request: Request, call_next):
+    """No heuristic caching of the page, JS and CSS: after a deploy the browser must not run old code
+    against the new API. "no-cache" still allows a cheap 304 via the ETag."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/") and "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 STATIC_DIR = ROOT / "static"
 

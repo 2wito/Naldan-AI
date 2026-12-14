@@ -26,8 +26,19 @@ function toast(message, kind = "info") {
   setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, kind === "error" ? 6000 : 3500);
 }
 
+const CLIENT_ID = (() => {
+  let id = localStorage.getItem("nadlan-client-id");
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(id || "")) {
+    id = crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem("nadlan-client-id", id);
+  }
+  return id;
+})();
+const ID_HEADER = { "X-Client-Id": CLIENT_ID };
+
 async function api(path, body) {
-  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const opts = body === undefined ? { headers: ID_HEADER }
+    : { method: "POST", headers: { "Content-Type": "application/json", ...ID_HEADER }, body: JSON.stringify(body) };
   const res = await fetch(`/api${path}`, opts);
   if (!res.ok) {
     let detail = res.statusText;
@@ -37,7 +48,7 @@ async function api(path, body) {
   return res.json();
 }
 async function apiJson(method, path, body) {
-  const res = await fetch(`/api${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(`/api${path}`, { method, headers: { "Content-Type": "application/json", ...ID_HEADER }, body: JSON.stringify(body) });
   if (!res.ok) {
     let detail = res.statusText;
     try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep */ }
@@ -46,7 +57,7 @@ async function apiJson(method, path, body) {
   return res.json();
 }
 async function apiSend(method, path, form) {
-  const res = await fetch(`/api${path}`, { method, body: form });
+  const res = await fetch(`/api${path}`, { method, headers: ID_HEADER, body: form });
   if (!res.ok) {
     let detail = res.statusText;
     try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep */ }
@@ -112,16 +123,21 @@ async function loadHeader() {
     $("#provider-dot").className = `provider-dot ${cfg.provider}`;
     $("#provider-dot").title = badge.textContent;
     $("#chat-model").textContent = cfg.provider === "mock" ? "mock-rule-agent (בלי Azure)" : `${cfg.chat_model} ב-Azure OpenAI`;
-    $("#user-name").textContent = me.user ? `מחובר: ${me.user}` : "";
+    $("#user-name").innerHTML = me.user
+      ? `מחובר: ${esc(me.user)} · <a href="/.auth/logout?post_logout_redirect_uri=/">התנתקות</a>` : "";
     const w = cfg.web_search || {};
     $("#web").disabled = !w.enabled;
-    $("#web-state").textContent = w.enabled ? "כבוי" : "לא מוגדר";
+    $("#web").checked = false;
+    $("#web-state").textContent = w.enabled ? "כבוי" : w.paused ? "מושבת כרגע" : "לא מוגדר";
     $("#web-switch").title = w.enabled
       ? `הסוכן יכול לחפש באינטרנט דרך שרת MCP (${w.server}, כלי ${w.tool})`
+      : w.paused ? "החיפוש באינטרנט מוכן, אבל מושבת כרגע בשרת (WEB_SEARCH_ON)"
       : "חיפוש באינטרנט לא מוגדר בשרת: חסר מפתח (WEB_MCP_KEY)";
     $("#web-switch").classList.toggle("off", !w.enabled);
+    $$('.chip[data-web]').forEach((c) => { c.hidden = !w.enabled; });
     const wc = document.querySelector('[data-how="web_cell"]');
-    if (wc) wc.textContent = w.enabled ? `מוגדר: ${w.server}, כלי ${w.tool}` : "לא מוגדר כרגע (אין מפתח בשרת)";
+    if (wc) wc.textContent = w.enabled ? `פעיל: ${w.server}, כלי ${w.tool}`
+      : w.paused ? `מוכן ומושבת כרגע: ${w.server}, כלי ${w.tool}` : "לא מוגדר כרגע (אין מפתח בשרת)";
     fillHow(cfg);
   } catch (e) {
     $("#provider-badge").textContent = "השרת לא זמין";
@@ -250,12 +266,14 @@ async function ask() {
     web: $("#web").checked,
     collection: $("#scope-collection").value || null,
     doc_id: $("#scope-doc").value || null,
+    session_id: session ? session.id : null,
   };
   try {
     const res = await api("/chat", body);
     pending.remove();
     renderAnswer(res, q);
     renderHood(res.trace);
+    if (res.session) setSession(res.session);
   } catch (e) {
     pending.className = "msg bot blocked";
     pending.textContent = `שגיאה: ${e.message}`;
@@ -266,16 +284,186 @@ async function ask() {
   }
 }
 
-// New chat: back to the welcome state. The server keeps no history, so this is UI only.
+// ---------------------------------------------------------------- chat history
+// Every question is saved on the server in a session: per signed-in user, or per browser while the site is open.
+let session = null;
 const welcomeHtml = $("#messages").innerHTML;
 const hoodEmptyHtml = $("#hood-body").innerHTML;
-$("#new-chat").addEventListener("click", () => {
+
+const dtFmt = new Intl.DateTimeFormat("he-IL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const tFmt = new Intl.DateTimeFormat("he-IL", { hour: "2-digit", minute: "2-digit" });
+function sessionWhen(s) {
+  const a = new Date(s.started_at), b = new Date(s.ended_at);
+  const end = a.toDateString() === b.toDateString() ? tFmt.format(b) : dtFmt.format(b);
+  return `${dtFmt.format(a)}–${end} · ${s.turns} ${s.turns === 1 ? "שאלה" : "שאלות"}`;
+}
+const sessionName = (s) => s.title || s.first_question;
+
+function setSession(s) {
+  session = s;
+  $("#session-bar").hidden = !s;
+  $("#mail-chat").disabled = !s;
+  if (!s) return;
+  $("#session-title").textContent = sessionName(s);
+  $("#session-title").title = s.title ? `שאלת הפתיחה: ${s.first_question}` : "";
+  $("#session-when").textContent = sessionWhen(s);
+}
+
+function newChat() {
   if (busy) return;
   $("#messages").innerHTML = welcomeHtml;
   $("#hood-body").innerHTML = hoodEmptyHtml;
   $(".chat-col").classList.remove("has-messages");
   $("#new-chat").hidden = true;
+  setSession(null);
   $("#question").focus();
+}
+$("#new-chat").addEventListener("click", newChat);
+
+async function openSession(id) {
+  if (busy) return;
+  try {
+    const data = await api(`/sessions/${encodeURIComponent(id)}`);
+    $("#messages").innerHTML = "";
+    for (const t of data.turns) {
+      addMsg("user", esc(t.question));
+      renderAnswer(t.response, t.question);
+    }
+    const last = data.turns[data.turns.length - 1];
+    if (last) renderHood(last.response.trace);
+    setSession(data.session);
+    showTab("chat");
+  } catch (e) {
+    toast(`לא הצלחתי לפתוח את השיחה: ${e.message}`, "error");
+  }
+}
+
+async function renameSession(s, newTitle) {
+  return apiJson("PATCH", `/sessions/${encodeURIComponent(s.id)}`, { title: newTitle });
+}
+
+// Rename in place: `el` turns into a text field; Enter saves, Esc cancels, empty = back to the first question.
+// `done(session)` redraws the name once the field is gone.
+function inlineRename(el, s, done) {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "rename-input";
+  input.value = s.title || "";
+  input.placeholder = s.first_question;
+  input.maxLength = 80;
+  input.setAttribute("aria-label", "שם לשיחה");
+  el.replaceWith(input);
+  input.focus();
+  let finished = false;
+  const finish = async (save) => {
+    if (finished) return;
+    finished = true;
+    if (save && input.value.trim() !== (s.title || "")) {
+      try {
+        const u = await renameSession(s, input.value);
+        toast(u.title ? `השם נשמר: ${u.title}` : "השם הוחזר לשאלת הפתיחה");
+        s = u;
+      } catch (e) { toast(`שינוי השם נכשל: ${e.message}`, "error"); }
+    }
+    input.replaceWith(el);
+    if (session && session.id === s.id) setSession(s);
+    if (done) done(s);
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+$("#session-rename").addEventListener("click", () => {
+  if (session) inlineRename($("#session-title"), session);
+});
+
+async function loadHistory() {
+  const list = $("#history-list");
+  list.innerHTML = '<p class="muted">טוען…</p>';
+  try {
+    const data = await api("/sessions");
+    $("#history-meta").textContent = data.user
+      ? `השיחות של ${data.user}`
+      : "השיחות נשמרות לדפדפן הזה. אחרי הפעלת התחברות הן יישמרו לפי משתמש.";
+    if (!data.sessions.length) {
+      list.innerHTML = '<div class="empty"><p>עוד אין שיחות שמורות. כל שאלה בצ\'אט נשמרת כאן אוטומטית.</p></div>';
+      return;
+    }
+    list.innerHTML = "";
+    for (const s of data.sessions) {
+      const row = document.createElement("div");
+      row.className = "history-item" + (session && session.id === s.id ? " current" : "");
+      row.innerHTML = `
+        <button type="button" class="history-open">
+          <span class="history-name"></span>
+          <span class="history-when">${esc(sessionWhen(s))}</span>
+          ${s.title ? `<span class="history-first">שאלת הפתיחה: ${esc(s.first_question)}</span>` : ""}
+        </button>
+        <div class="history-actions">
+          <button type="button" class="linkish h-rename">שינוי שם</button>
+          <button type="button" class="linkish danger h-delete">מחיקה</button>
+        </div>`;
+      $(".history-name", row).textContent = sessionName(s);
+      $(".history-open", row).addEventListener("click", () => { $("#history").close(); openSession(s.id); });
+      $(".h-rename", row).addEventListener("click", () => inlineRename($(".history-open", row), s, () => loadHistory()));
+      $(".h-delete", row).addEventListener("click", async () => {
+        if (!confirm(`למחוק את השיחה "${sessionName(s)}"? אי אפשר לשחזר אותה.`)) return;
+        try {
+          await apiJson("DELETE", `/sessions/${encodeURIComponent(s.id)}`);
+          if (session && session.id === s.id) newChat();
+          toast("השיחה נמחקה");
+          loadHistory();
+        } catch (e) { toast(`המחיקה נכשלה: ${e.message}`, "error"); }
+      });
+      list.appendChild(row);
+    }
+  } catch (e) {
+    list.innerHTML = `<p class="muted">לא הצלחתי לטעון את ההיסטוריה: ${esc(e.message)}</p>`;
+  }
+}
+$("#open-history").addEventListener("click", () => { $("#history").showModal(); loadHistory(); });
+$("#history-new").addEventListener("click", () => { $("#history").close(); newChat(); });
+
+// ---------------------------------------------------------------- e-mail summary
+// The site does not send mail itself: it prepares the summary and opens the user's own mail app (mailto:).
+const MAILTO_BODY_MAX = 1800;  // longer mailto links are cut off by some mail apps
+let mailSummary = null;
+$("#mail-chat").addEventListener("click", async () => {
+  if (!session) return;
+  $("#mail-text").value = "מכין סיכום…";
+  $("#mail-meta").textContent = sessionName(session);
+  $("#mail-note").textContent = "";
+  $("#mail-to").value = localStorage.getItem("nadlan-mail-to") || "";
+  $("#mail-dialog").showModal();
+  try {
+    mailSummary = await api(`/sessions/${encodeURIComponent(session.id)}/summary`, {});
+    $("#mail-text").value = mailSummary.text;
+    const cost = mailSummary.cost_usd ? ` הסיכום נכתב על ידי המודל (${fmt.usd(mailSummary.cost_usd)}).` : "";
+    $("#mail-note").textContent = (mailSummary.text.length > MAILTO_BODY_MAX
+      ? "הסיכום ארוך: במייל ייכנס החלק הראשון, והסיכום המלא יועתק ללוח כדי שתדביקו אותו." : "") + cost;
+  } catch (e) {
+    $("#mail-text").value = "";
+    $("#mail-note").textContent = `לא הצלחתי להכין סיכום: ${e.message}`;
+  }
+});
+$("#mail-copy").addEventListener("click", async () => {
+  if (!mailSummary) return;
+  try { await navigator.clipboard.writeText(mailSummary.text); toast("הסיכום הועתק"); }
+  catch { $("#mail-text").select(); toast("סמנו והעתיקו את הטקסט", "error"); }
+});
+$("#mail-open").addEventListener("click", async () => {
+  if (!mailSummary) return;
+  const to = $("#mail-to").value.trim();
+  if (to && !$("#mail-to").checkValidity()) { toast("כתובת המייל לא תקינה", "error"); return; }
+  if (to) localStorage.setItem("nadlan-mail-to", to);
+  let body = mailSummary.text;
+  if (body.length > MAILTO_BODY_MAX) {
+    try { await navigator.clipboard.writeText(mailSummary.text); } catch { /* the note already says to copy */ }
+    body = body.slice(0, MAILTO_BODY_MAX) + "\n…\n(הסיכום המלא הועתק ללוח: הדביקו אותו כאן)";
+  }
+  location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(mailSummary.subject)}&body=${encodeURIComponent(body)}`;
 });
 
 function hostOf(url) {
