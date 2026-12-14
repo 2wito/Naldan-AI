@@ -302,9 +302,11 @@ function sessionWhen(s) {
 const sessionName = (s) => s.title || s.first_question;
 
 function setSession(s) {
+  const changed = (session && session.id) !== (s && s.id) || (s && session && s.turns !== session.turns);
   session = s;
   $("#session-bar").hidden = !s;
   $("#mail-chat").disabled = !s;
+  if (changed && $("#chat-layout").classList.contains("rail-open")) loadHistory();
   if (!s) return;
   $("#session-title").textContent = sessionName(s);
   $("#session-title").title = s.title ? `שאלת הפתיחה: ${s.first_question}` : "";
@@ -381,52 +383,104 @@ $("#session-rename").addEventListener("click", () => {
   if (session) inlineRename($("#session-title"), session);
 });
 
-async function loadHistory() {
-  const list = $("#history-list");
-  list.innerHTML = '<p class="muted">טוען…</p>';
-  try {
-    const data = await api("/sessions");
-    $("#history-meta").textContent = data.user
-      ? `השיחות של ${data.user}`
-      : "השיחות נשמרות לדפדפן הזה. אחרי הפעלת התחברות הן יישמרו לפי משתמש.";
-    if (!data.sessions.length) {
-      list.innerHTML = '<div class="empty"><p>עוד אין שיחות שמורות. כל שאלה בצ\'אט נשמרת כאן אוטומטית.</p></div>';
-      return;
+// History rail (like Gemini): the user's chats, newest first, grouped by day.
+// Wide screens: a column next to the chat, open or closed as the user left it.
+// Narrow screens: a drawer over the page.
+const RAIL_KEY = "nadlan-history-open";
+const railNarrow = window.matchMedia("(max-width: 1280px)");
+let railSessions = [];
+
+function railOpen(open, remember = true) {
+  const layout = $("#chat-layout");
+  layout.classList.toggle("rail-open", open);
+  $("#open-history").setAttribute("aria-expanded", String(open));
+  $("#rail-backdrop").hidden = !(open && railNarrow.matches);
+  if (remember && !railNarrow.matches) localStorage.setItem(RAIL_KEY, open ? "1" : "0");
+  if (open) loadHistory();
+}
+function railInitial() {
+  railOpen(!railNarrow.matches && localStorage.getItem(RAIL_KEY) !== "0", false);
+}
+railNarrow.addEventListener("change", railInitial);
+$("#open-history").addEventListener("click", () => railOpen(!$("#chat-layout").classList.contains("rail-open")));
+$("#rail-close").addEventListener("click", () => railOpen(false));
+$("#rail-backdrop").addEventListener("click", () => railOpen(false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && railNarrow.matches && $("#chat-layout").classList.contains("rail-open")) railOpen(false);
+});
+$("#rail-new").addEventListener("click", () => { newChat(); if (railNarrow.matches) railOpen(false); });
+$("#rail-search").addEventListener("input", () => renderRail());
+
+function railGroup(iso) {
+  const d = new Date(iso);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const day = new Date(d); day.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - day) / 86400000);
+  if (diff <= 0) return "היום";
+  if (diff === 1) return "אתמול";
+  if (diff < 7) return "7 הימים האחרונים";
+  if (diff < 30) return "30 הימים האחרונים";
+  return "ישן יותר";
+}
+
+function renderRail() {
+  const list = $("#rail-list");
+  const q = $("#rail-search").value.trim().toLowerCase();
+  const shown = railSessions.filter((s) => !q || `${s.title || ""} ${s.first_question}`.toLowerCase().includes(q));
+  if (!railSessions.length) {
+    list.innerHTML = '<p class="rail-empty">עוד אין שיחות. כל שאלה שתשאלו נשמרת כאן אוטומטית.</p>';
+    return;
+  }
+  if (!shown.length) { list.innerHTML = '<p class="rail-empty">אין שיחות שמתאימות לחיפוש.</p>'; return; }
+  list.innerHTML = "";
+  let group = "";
+  for (const s of shown) {
+    const g = railGroup(s.ended_at);
+    if (g !== group) {
+      group = g;
+      list.insertAdjacentHTML("beforeend", `<h4 class="rail-group">${esc(g)}</h4>`);
     }
-    list.innerHTML = "";
-    for (const s of data.sessions) {
-      const row = document.createElement("div");
-      row.className = "history-item" + (session && session.id === s.id ? " current" : "");
-      row.innerHTML = `
-        <button type="button" class="history-open">
-          <span class="history-name"></span>
-          <span class="history-when">${esc(sessionWhen(s))}</span>
-          ${s.title ? `<span class="history-first">שאלת הפתיחה: ${esc(s.first_question)}</span>` : ""}
-        </button>
-        <div class="history-actions">
-          <button type="button" class="linkish h-rename">שינוי שם</button>
-          <button type="button" class="linkish danger h-delete">מחיקה</button>
-        </div>`;
-      $(".history-name", row).textContent = sessionName(s);
-      $(".history-open", row).addEventListener("click", () => { $("#history").close(); openSession(s.id); });
-      $(".h-rename", row).addEventListener("click", () => inlineRename($(".history-open", row), s, () => loadHistory()));
-      $(".h-delete", row).addEventListener("click", async () => {
-        if (!confirm(`למחוק את השיחה "${sessionName(s)}"? אי אפשר לשחזר אותה.`)) return;
-        try {
-          await apiJson("DELETE", `/sessions/${encodeURIComponent(s.id)}`);
-          if (session && session.id === s.id) newChat();
-          toast("השיחה נמחקה");
-          loadHistory();
-        } catch (e) { toast(`המחיקה נכשלה: ${e.message}`, "error"); }
-      });
-      list.appendChild(row);
-    }
-  } catch (e) {
-    list.innerHTML = `<p class="muted">לא הצלחתי לטעון את ההיסטוריה: ${esc(e.message)}</p>`;
+    const row = document.createElement("div");
+    const current = session && session.id === s.id;
+    row.className = "rail-item" + (current ? " current" : "");
+    row.innerHTML = `
+      <button type="button" class="rail-link" ${current ? 'aria-current="true"' : ""}><span class="rail-name"></span></button>
+      <span class="rail-tools">
+        <button type="button" class="rail-tool r-rename" aria-label="שינוי שם"><svg aria-hidden="true"><use href="#i-pencil"/></svg></button>
+        <button type="button" class="rail-tool r-delete" aria-label="מחיקה"><svg aria-hidden="true"><use href="#i-trash"/></svg></button>
+      </span>`;
+    const open = $(".rail-link", row);
+    $(".rail-name", row).textContent = sessionName(s);
+    open.title = `${sessionName(s)}\n${sessionWhen(s)}${s.title ? `\nשאלת הפתיחה: ${s.first_question}` : ""}`;
+    open.addEventListener("click", async () => {
+      await openSession(s.id);
+      if (railNarrow.matches) railOpen(false);
+    });
+    $(".r-rename", row).addEventListener("click", () => inlineRename($(".rail-name", row), s, () => loadHistory()));
+    $(".r-delete", row).addEventListener("click", async () => {
+      if (!confirm(`למחוק את השיחה "${sessionName(s)}"? אי אפשר לשחזר אותה.`)) return;
+      try {
+        await apiJson("DELETE", `/sessions/${encodeURIComponent(s.id)}`);
+        if (session && session.id === s.id) newChat();
+        toast("השיחה נמחקה");
+        loadHistory();
+      } catch (e) { toast(`המחיקה נכשלה: ${e.message}`, "error"); }
+    });
+    list.appendChild(row);
   }
 }
-$("#open-history").addEventListener("click", () => { $("#history").showModal(); loadHistory(); });
-$("#history-new").addEventListener("click", () => { $("#history").close(); newChat(); });
+
+async function loadHistory() {
+  if (!railSessions.length) $("#rail-list").innerHTML = '<p class="rail-empty">טוען…</p>';
+  try {
+    const data = await api("/sessions");
+    railSessions = data.sessions;
+    $("#rail-foot").textContent = data.user ? `נשמרות לחשבון ${data.user}` : "נשמרות בדפדפן הזה";
+    renderRail();
+  } catch (e) {
+    $("#rail-list").innerHTML = `<p class="rail-empty">לא הצלחתי לטעון את השיחות: ${esc(e.message)}</p>`;
+  }
+}
 
 // ---------------------------------------------------------------- e-mail summary
 // The agent summarises the chat on the server and sends a copy to the address typed (Azure Communication Services).
@@ -1256,6 +1310,7 @@ async function askAbout(collection, docId) {
 
 fillScopeFolders();
 loadHeader();
+railInitial();
 
 // ---------------------------------------------------------------- logs
 // GET /api/logs: newest first. Polling the logs does not create log lines itself.

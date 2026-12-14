@@ -43,6 +43,11 @@ class Settings:
     # E-mail through Azure Communication Services (deploy/setup-email.ps1). Empty -> the mail app fallback.
     mail_connection_string: str = os.getenv("MAIL_CONNECTION_STRING", "").strip()
     mail_sender: str = os.getenv("MAIL_SENDER", "").strip()
+    # Or a regular mailbox over SMTP (deploy/setup-gmail.ps1): Gmail with an app password. Takes precedence.
+    mail_smtp_user: str = os.getenv("MAIL_SMTP_USER", "").strip()
+    mail_smtp_password: str = os.getenv("MAIL_SMTP_PASSWORD", "").replace(" ", "").strip()
+    mail_smtp_host: str = os.getenv("MAIL_SMTP_HOST", "smtp.gmail.com").strip()
+    mail_smtp_port: int = int(os.getenv("MAIL_SMTP_PORT", "587"))
     # Paused by default: the code and the key stay ready; WEB_SEARCH_ON=true turns the toggle on.
     web_search_on: bool = os.getenv("WEB_SEARCH_ON", "false").lower() == "true"
 

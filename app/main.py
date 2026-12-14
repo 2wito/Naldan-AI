@@ -127,7 +127,7 @@ def config():
         "web_search": {"enabled": settings.web_search_enabled, "configured": settings.web_search_configured,
                        "paused": settings.web_search_configured and not settings.web_search_on,
                        "server": mcp_web.server_host(), "tool": settings.web_mcp_tool},
-        "mail": {"enabled": mailer.configured()},
+        "mail": {"enabled": mailer.configured(), "via": mailer.backend()},
         "deployment": deployment_info(),
     }
 
@@ -285,12 +285,13 @@ def session_email(session_id: str, req: EmailRequest, request: Request):
         message_id = mailer.send(to, s["subject"], s["text"], mailer.render_html(s))
     except mailer.MailError as e:
         logbook.event("mail.failed", str(e), duration_ms=(time.perf_counter() - t) * 1000,
-                      details={"to": mailer.masked(to), **(logbook.exception_details(e.__cause__) if e.__cause__ else {})})
+                      details={"to": mailer.masked(to), "via": mailer.backend(),
+                               **(logbook.exception_details(e.__cause__) if e.__cause__ else {})})
         raise HTTPException(e.status, str(e)) from e
     mailer.record(key)
     logbook.event("mail.sent", f"אל {mailer.masked(to)}", duration_ms=(time.perf_counter() - t) * 1000,
-                  details={"to": mailer.masked(to), "turns": len(s["turns"]), "summary_cost_usd": s["cost_usd"],
-                           "message_id": message_id})
+                  details={"to": mailer.masked(to), "via": mailer.backend(), "from": mailer.sender(),
+                           "turns": len(s["turns"]), "summary_cost_usd": s["cost_usd"], "message_id": message_id})
     return {"sent": True, "to": to, "subject": s["subject"], "message_id": message_id}
 
 

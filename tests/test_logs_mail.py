@@ -106,12 +106,21 @@ class FakeClient:
         return FakePoller(self.status)
 
 
+def clear_mail_counts():
+    """The hourly limits count rows in mail_sends; each test starts from zero."""
+    from app import db
+
+    with db.pool().connection() as conn:
+        conn.execute("DELETE FROM mail_sends")
+
+
 @pytest.fixture
 def mail(monkeypatch):
     import dataclasses
 
     from app import mailer
 
+    clear_mail_counts()
     sent = []
     monkeypatch.setattr(mailer, "settings", dataclasses.replace(
         mailer.settings, mail_connection_string="endpoint=https://x/;accesskey=test",
@@ -169,4 +178,68 @@ def test_without_mail_service_the_site_says_so(client):
     sid = a_session(client, me)
     r = client.post(f"/api/sessions/{sid}/email", json={"to": "a@example.com"}, headers=me)
     assert r.status_code == 503
-    assert client.get("/api/config").json()["mail"] == {"enabled": False}
+    assert client.get("/api/config").json()["mail"] == {"enabled": False, "via": None}
+
+
+class FakeSMTP:
+    sent: list = []
+    fail_login = False
+
+    def __init__(self):
+        self.tls = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def starttls(self, context=None):
+        self.tls = True
+
+    def login(self, user, password):
+        import smtplib
+
+        if FakeSMTP.fail_login:
+            raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+        assert self.tls and password == "abcdefghijklmnop"
+
+    def send_message(self, msg):
+        FakeSMTP.sent.append(msg)
+
+
+@pytest.fixture
+def gmail(monkeypatch):
+    import dataclasses
+
+    from app import mailer
+
+    clear_mail_counts()
+    FakeSMTP.sent, FakeSMTP.fail_login = [], False
+    monkeypatch.setattr(mailer, "settings", dataclasses.replace(
+        mailer.settings, mail_smtp_user="nadlan.demo@gmail.com", mail_smtp_password="abcdefghijklmnop",
+        mail_connection_string="endpoint=https://x/;accesskey=test", mail_sender="DoNotReply@x.azurecomm.net"))
+    monkeypatch.setattr(mailer, "_smtp", FakeSMTP)
+    return FakeSMTP
+
+
+def test_gmail_wins_over_azure_and_sends_text_and_html(client, gmail):
+    me = browser()
+    sid = a_session(client, me)
+    r = client.post(f"/api/sessions/{sid}/email", json={"to": "reader@example.com"}, headers=me)
+    assert r.status_code == 200
+    msg = gmail.sent[0]
+    assert msg["To"] == "reader@example.com" and "nadlan.demo@gmail.com" in msg["From"]
+    assert {p.get_content_type() for p in msg.iter_parts()} == {"text/plain", "text/html"}
+    e = [x for x in events_of(client, r.headers["X-Request-ID"]) if x["code"] == "mail.sent"][0]
+    assert e["details"]["via"] == "smtp"
+
+
+def test_a_revoked_app_password_is_explained(client, gmail):
+    gmail.fail_login = True
+    me = browser()
+    sid = a_session(client, me)
+    r = client.post(f"/api/sessions/{sid}/email", json={"to": "reader@example.com"}, headers=me)
+    assert r.status_code == 502 and "סיסמת אפליקציה" in r.json()["detail"]
+    e = [x for x in events_of(client, r.headers["X-Request-ID"]) if x["code"] == "mail.failed"][0]
+    assert e["details"]["type"] == "SMTPAuthenticationError" and "abcdefghijklmnop" not in str(e)

@@ -1,10 +1,18 @@
-"""Sends a chat summary by e-mail through Azure Communication Services (Email).
+"""Sends a chat summary by e-mail.
 
-Configured by MAIL_CONNECTION_STRING and MAIL_SENDER (deploy/setup-email.ps1 sets both).
+Two ways, the first one configured wins:
+- SMTP from a regular mailbox (Gmail with an app password): MAIL_SMTP_USER / MAIL_SMTP_PASSWORD
+  (deploy/setup-gmail.ps1). Mail from gmail.com is signed by Google, so it usually lands in the inbox.
+- Azure Communication Services: MAIL_CONNECTION_STRING / MAIL_SENDER (deploy/setup-email.ps1).
+  Its free azurecomm.net sender domain is often sent to spam.
 Limits keep the site from being used to send mail: per user per hour, and for the whole site per hour.
 """
 import html
 import re
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
 
 from app import db
 from app.config import settings
@@ -21,8 +29,20 @@ class MailError(Exception):
         self.status = status
 
 
+def backend() -> str | None:
+    if settings.mail_smtp_user and settings.mail_smtp_password:
+        return "smtp"
+    if settings.mail_connection_string and settings.mail_sender:
+        return "acs"
+    return None
+
+
 def configured() -> bool:
-    return bool(settings.mail_connection_string and settings.mail_sender)
+    return backend() is not None
+
+
+def sender() -> str:
+    return settings.mail_smtp_user if backend() == "smtp" else settings.mail_sender
 
 
 def masked(address: str) -> str:
@@ -54,10 +74,38 @@ def _client():  # replaced in tests
     return EmailClient.from_connection_string(settings.mail_connection_string)
 
 
+def _smtp():  # replaced in tests
+    return smtplib.SMTP(settings.mail_smtp_host, settings.mail_smtp_port, timeout=SEND_TIMEOUT_S)
+
+
+def _send_smtp(to: str, subject: str, text: str, html_body: str) -> str:
+    msg = EmailMessage()
+    msg["From"] = formataddr(("Nadlan Copilot", settings.mail_smtp_user))
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Message-ID"] = make_msgid(domain=settings.mail_smtp_user.rsplit("@", 1)[-1])
+    msg.set_content(text)
+    msg.add_alternative(html_body, subtype="html")
+    try:
+        with _smtp() as server:
+            server.starttls(context=ssl.create_default_context())
+            server.login(settings.mail_smtp_user, settings.mail_smtp_password)
+            server.send_message(msg)
+    except smtplib.SMTPAuthenticationError as e:
+        raise MailError("תיבת המייל של השולח דחתה את ההתחברות. צריך ליצור מחדש סיסמת אפליקציה (deploy/setup-gmail.ps1).") from e
+    except smtplib.SMTPRecipientsRefused as e:
+        raise MailError("שרת המייל דחה את כתובת הנמען.", 400) from e
+    except (smtplib.SMTPException, OSError) as e:
+        raise MailError(f"שרת המייל לא קיבל את ההודעה ({type(e).__name__}).") from e
+    return msg["Message-ID"]
+
+
 def send(to: str, subject: str, text: str, html_body: str) -> str:
     """Returns the message id. Raises MailError with a Hebrew message."""
     if not configured():
         raise MailError("שליחת מיילים עוד לא מוגדרת בשרת.", 503)
+    if backend() == "smtp":
+        return _send_smtp(to, subject, text, html_body)
     message = {
         "senderAddress": settings.mail_sender,
         "recipients": {"to": [{"address": to}]},
