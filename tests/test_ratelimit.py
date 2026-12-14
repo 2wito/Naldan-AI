@@ -280,3 +280,24 @@ def test_redis_restart_costs_no_fallback(monkeypatch):
     d = backend.hit(p, "rl:t:restart")
     assert d.allowed and d.backend == "redis" and events == []
     backend.client.flushdb()
+
+
+def test_counter_remaining_counts_a_partial_slot():
+    assert ratelimit.counter_remaining(60, 59.3) == 1  # 59.3 < 60: one more request is allowed
+    assert ratelimit.counter_remaining(60, 59) == 1
+    assert ratelimit.counter_remaining(60, 60) == 0
+    assert ratelimit.counter_remaining(60, 12.5) == 48
+
+
+def test_counter_remaining_matches_what_is_allowed():
+    """Whatever RateLimit-Remaining says is exactly how many more requests get through."""
+    clock = Clock(630.0)  # half way into a bucket
+    m = MemoryBackend(clock)
+    p = pol(10, 60, algo="counter")
+    clock.t -= 60
+    for _ in range(7):
+        m.hit(p, "k")  # previous bucket: 7, weighs 3.5 now
+    clock.t += 60
+    d = m.hit(p, "k")
+    assert d.allowed
+    assert sum(m.hit(p, "k").allowed for _ in range(20)) == d.remaining

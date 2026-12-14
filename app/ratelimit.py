@@ -110,6 +110,11 @@ def counter_estimate(limit: int, window_ms: int, prev: int, cur: int, elapsed_ms
     return estimate, wait
 
 
+def counter_remaining(limit: int, estimate: float) -> int:
+    """How many more requests fit. The estimate is fractional: at 59.3 of 60, one more still fits."""
+    return max(0, math.ceil(limit - estimate)) if estimate < limit else 0
+
+
 # ------------------------------------------------------------------ backends
 class MemoryBackend:
     name = "memory"
@@ -145,7 +150,7 @@ class MemoryBackend:
                     cur += 1
                     estimate += 1
                 self._buckets[key] = (idx, prev, cur)
-                remaining = max(0, int(p.limit - estimate))
+                remaining = counter_remaining(p.limit, estimate)
                 reset = window_ms - elapsed
         return Decision(allowed, p.name, p.limit, max(0, remaining), _sec(reset), _sec(wait), self.name, p.window_s)
 
@@ -191,7 +196,7 @@ class RedisBackend:
                 allowed, prev, cur, elapsed = self._counter(keys=[key], args=[p.limit, window_ms])
                 estimate, wait = counter_estimate(p.limit, window_ms, int(prev), int(cur), int(elapsed))
                 # the script already counted this request when it was allowed
-                remaining, reset = max(0, int(p.limit - estimate)), window_ms - int(elapsed)
+                remaining, reset = counter_remaining(p.limit, estimate), window_ms - int(elapsed)
                 wait = 0 if allowed else max(wait, 1)
         except Exception as e:  # connection refused, timeout, auth, script error
             self._trip(e)
