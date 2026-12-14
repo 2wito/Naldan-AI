@@ -38,27 +38,21 @@
 ## ארכיטקטורה
 
 ```mermaid
-flowchart LR
-    U(["משתמש<br/>דפדפן"]) -->|HTTPS| AUTH["Easy Auth<br/>Microsoft Entra ID"]
+flowchart TB
+    U(["משתמש בדפדפן"]) -->|HTTPS| AUTH["התחברות: Easy Auth + Microsoft Entra ID"]
+    GH["GitHub Actions: בדיקות, ואז דיפלוי עם OIDC"] -.-> APP
     AUTH --> APP
 
-    subgraph APP["Azure App Service · FastAPI"]
-        direction TB
-        RL["הגבלת קצב<br/>sliding window"] --> GUARD["הגנות קלט<br/>injection · PII"]
-        GUARD --> AGENT["לולאת סוכן<br/>tool calling · עד 6 צעדים"]
-        AGENT --> CHECK["בדיקת ציטוטים<br/>אין מקור = אין טענה"]
-        ING["קליטת מסמכים<br/>קריאה · שדות · קטעים"]
+    subgraph APP["Azure App Service: אפליקציית FastAPI אחת"]
+        direction LR
+        RL["הגבלת קצב"] --> GUARD["הגנות קלט<br/>injection, PII"] --> AGENT["סוכן<br/>tool calling"] --> CHECK["בדיקת ציטוטים"]
+        ING["קליטת מסמכים<br/>שדות, קטעים"]
     end
 
-    AGENT <-->|"tools + JSON schema"| AOAI["Azure OpenAI<br/>gpt-4.1-mini"]
-    AGENT -->|"hybrid search · RRF"| PG[("PostgreSQL 16<br/>pgvector HNSW + GIN")]
-    ING -->|"text-embedding-3-small"| AOAI
-    ING --> PG
-    ING -->|"סריקות ותמונות"| DI["Azure AI<br/>Document Intelligence"]
-    AGENT -.->|"מדד חי"| CBS["API הלמ״ס"]
-    AGENT -.->|"MCP, רק כשהמתג דולק"| WEB["חיפוש באינטרנט"]
-
-    GH["GitHub Actions"] -->|"בדיקות, ואז דיפלוי · OIDC בלי סיסמה"| APP
+    APP --> AOAI["Azure OpenAI<br/>gpt-4.1-mini<br/>text-embedding-3-small"]
+    APP --> PG[("PostgreSQL 16 + pgvector<br/>HNSW + full-text")]
+    APP --> DI["Azure AI<br/>Document Intelligence<br/>OCR"]
+    APP -.-> EXT["כלים חיצוניים<br/>מדד הלמ״ס, חיפוש באינטרנט (MCP)"]
 ```
 
 אפליקציית FastAPI אחת מגישה גם את ה-API וגם את הממשק. בלי LangChain ובלי מיקרו-שירותים: כל שלב בצנרת הוא פונקציה קריאה ב-[app/](app/), כדי שאפשר יהיה להראות ולהסביר כל אחד.
@@ -70,16 +64,18 @@ flowchart LR
 ### 1. קליטה: ממסמך לקטעים במאגר
 
 ```mermaid
-flowchart LR
-    F["קובץ<br/>PDF · DOCX · JPG"] --> R{"יש שכבת<br/>טקסט?"}
-    R -->|כן| T["חילוץ טקסט<br/>pypdf · DOCX XML"]
+flowchart TB
+    F["קובץ: PDF, Word, סריקה או תמונה"] --> R{"יש בו שכבת טקסט?"}
+    R -->|כן| T["חילוץ טקסט<br/>pypdf, DOCX XML"]
     R -->|לא| O["OCR<br/>Document Intelligence"]
-    T & O --> P["מיסוך PII"]
+    T --> P["מיסוך פרטים אישיים"]
+    O --> P
     P --> X["חילוץ שדות<br/>LLM + json_schema"]
-    X --> V["בדיקת עיגון<br/>הציטוט קיים בטקסט?"]
     P --> C["חלוקה לסעיפים<br/>+ כותרת הקשר"]
-    C --> E["embeddings"] --> DB[("pgvector")]
-    V --> DB
+    X --> V["בדיקת עיגון:<br/>הציטוט קיים בטקסט?"]
+    C --> E["embeddings"]
+    V --> DB[("pgvector")]
+    E --> DB
 ```
 
 - **חלוקה לפי סעיפים, לא לפי מספר תווים.** חוזה בנוי מסעיפים, וכל קטע מקבל כותרת הקשר (`[שם המסמך | סעיף 5. מועד המסירה]`), כך שגם קטע קצר נשלף עם ההקשר שלו.
