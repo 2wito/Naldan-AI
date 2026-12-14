@@ -31,14 +31,14 @@ OUT = DOCS / "originals"
 
 # Which format each sample document gets. Keep it a mix: the viewer shows each kind.
 FORMATS = {
-    "lease_ahuza_120": "pdf",
-    "lease_kfar_saba": "scan",
-    "lease_office_raanana": "docx",
-    "notice_lobby_works": "scan",
-    "planning_shikmim": "pdf",
-    "procedure_service_calls": "docx",
-    "procedure_tenant_onboarding": "pdf",
-    "project_park_towers": "docx",
+    "sale_ganei_haprahim": "pdf",
+    "renewal_sokolov_herzliya": "pdf",
+    "procedure_warranty": "pdf",
+    "lease_alon_hayam_tower": "docx",
+    "fitout_herzliya_pituach": "docx",
+    "notice_lobby_works": "docx",
+    "spec_ganei_haprahim": "scan",
+    "handover_ganei_haprahim_24": "scan",
 }
 EXT = {"pdf": ".pdf", "docx": ".docx", "scan": ".scan.pdf"}
 
@@ -104,10 +104,10 @@ def page_html(title: str, blocks, css: str, scan: bool) -> str:
         t = html.escape(text)
         body.append(f"<h2>{t}</h2>" if kind == "h" else f'<p class="note">{t}</p>' if kind == "note" else f"<p>{t}</p>")
     if scan:
-        tail = '<div class="stamp">התקבל · עותק סרוק · לדוגמה בלבד</div>'
+        tail = '<div class="stamp">התקבל · עותק סרוק · הדגמה בלבד</div>'
         head = ""
     else:
-        head = '<div class="top"><span>Nadlan Copilot · מסמכי דוגמה</span><span>מסמך בדוי, לדוגמה בלבד</span></div>'
+        head = '<div class="top"><span>Nadlan Copilot · מסמכי דוגמה</span><span>הדגמה בלבד - כל הנתונים בדויים</span></div>'
         tail = '<div class="foot"><span>חתימה</span><span>חתימה</span></div>'
     return (f'<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>{html.escape(title)}</title>'
             f"<style>{css}</style></head><body>{head}<h1>{html.escape(title)}</h1>{''.join(body)}{tail}</body></html>")
@@ -180,7 +180,7 @@ def make_docx(title: str, blocks) -> bytes:
             parts.append(para(text, 20, color="555555", shade="F2F2F2", after=200))
         else:
             parts.append(para(text, 24))
-    parts.append(para("מסמך בדוי, לדוגמה בלבד.", 18, color="888888", center=True))
+    parts.append(para("הדגמה בלבד - כל הנתונים בדויים.", 18, color="888888", center=True))
     body = "".join(parts) + ('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
                              '<w:pgMar w:top="1300" w:right="1200" w:bottom="1300" w:left="1200"/><w:bidi/></w:sectPr>')
     files = {

@@ -1,21 +1,21 @@
 [
-  {"id": "q01", "question": "מה גובה הערבות הבנקאית בחוזה באחוזה 120?", "expected": ["lease_ahuza_120#5"], "tags": ["lease"]},
-  {"id": "q02", "question": "האם מותר להחזיק בעלי חיים בדירה בכפר סבא?", "expected": ["lease_kfar_saba#4"], "tags": ["lease"]},
-  {"id": "q03", "question": "האם דמי השכירות בכפר סבא צמודים למדד?", "expected": ["lease_kfar_saba#3"], "tags": ["lease"]},
-  {"id": "q04", "question": "מה דמי הניהול למ\"ר במשרדים ברעננה?", "expected": ["lease_office_raanana#3"], "tags": ["lease"]},
-  {"id": "q05", "question": "מה זמן הטיפול בקריאה רגילה?", "expected": ["procedure_service_calls#3"], "tags": ["procedure"]},
-  {"id": "q06", "question": "מי מאשר הוצאה של יותר מ-2,000 ש\"ח?", "expected": ["procedure_service_calls#4"], "tags": ["procedure"]},
-  {"id": "q07", "question": "כמה יחידות דיור יש במגדלי הפארק?", "expected": ["project_park_towers#1"], "tags": ["project"]},
-  {"id": "q08", "question": "מתי האכלוס הצפוי במגדלי הפארק?", "expected": ["project_park_towers#3"], "tags": ["project"]},
+  {"id": "q01", "question": "מה מועד המסירה של הדירה בגני הפרחים?", "expected": ["sale_ganei_haprahim#5"], "tags": ["sale"]},
+  {"id": "q02", "question": "איזה חלק מהתמורה צמוד למדד תשומות הבנייה?", "expected": ["sale_ganei_haprahim#4"], "tags": ["sale"]},
+  {"id": "q03", "question": "כמה דמי שכירות לדיור חלופי מקבל בעל דירה בפינוי-בינוי?", "expected": ["renewal_sokolov_herzliya#4"], "tags": ["renewal"]},
+  {"id": "q04", "question": "מה דמי הניהול למ\"ר במגדל אלון הים?", "expected": ["lease_alon_hayam_tower#3"], "tags": ["lease"]},
+  {"id": "q05", "question": "מה תקופת הבדק לרטיבות ואיטום?", "expected": ["procedure_warranty#2"], "tags": ["procedure"]},
+  {"id": "q06", "question": "מי מאשר תיקון בעלות של יותר מ-5,000 ש\"ח?", "expected": ["procedure_warranty#5"], "tags": ["procedure"]},
+  {"id": "q07", "question": "מה השטח של עבודות הגמר בהרצליה פיתוח?", "expected": ["fitout_herzliya_pituach#2"], "tags": ["works"]},
+  {"id": "q08", "question": "תוך כמה זמן יתוקנו הליקויים שנמצאו במסירת הדירה?", "expected": ["handover_ganei_haprahim_24#3"], "tags": ["protocol"]},
 
-  {"id": "p01", "question": "למשכיר יש חובה לתקן נזילה?", "expected": ["lease_ahuza_120#6"], "tags": ["lease", "prefix"], "note": "למשכיר / המשכיר"},
-  {"id": "p02", "question": "כמה זמן נמשכת תקופת הגרייס בהסכם?", "expected": ["lease_office_raanana#4"], "tags": ["lease", "prefix"], "note": "הגרייס / גרייס"},
-  {"id": "p03", "question": "מה נדרש ממועמד לשכירות?", "expected": ["procedure_tenant_onboarding#1"], "tags": ["procedure", "prefix"], "note": "ממועמד / המועמד"},
-  {"id": "p04", "question": "האם השוכר רשאי להחזיק בכלב?", "expected": ["lease_ahuza_120#7"], "tags": ["lease", "prefix"], "note": "בכלב / כלב, השוכר / לשוכר"},
-  {"id": "p05", "question": "באיזה סטטוס נמצאת התוכנית למתחם השקמים?", "expected": ["planning_shikmim#5"], "tags": ["planning", "prefix"], "note": "למתחם / מתחם"},
-  {"id": "p06", "question": "כמה עולה דירה בפנטהאוז?", "expected": ["project_park_towers#2"], "tags": ["project", "prefix"], "note": "בפנטהאוז / הפנטהאוז"},
+  {"id": "p01", "question": "כמה חודשי גרייס יש לשוכרת במגדל?", "expected": ["lease_alon_hayam_tower#5"], "tags": ["lease", "prefix"], "note": "לשוכרת / השוכרת, במגדל / המגדל"},
+  {"id": "p02", "question": "כמה עולה הזזת קיר בגבס?", "expected": ["spec_ganei_haprahim#5"], "tags": ["spec", "prefix"], "note": "בגבס / גבס"},
+  {"id": "p03", "question": "מה מקבלים הרוכשים כבטוחה לכספים?", "expected": ["sale_ganei_haprahim#6"], "tags": ["sale", "prefix"], "note": "לכספים / הכספים, כבטוחה / בטוחה"},
+  {"id": "p04", "question": "כמה מפתחות קיבל הרוכש במסירה?", "expected": ["handover_ganei_haprahim_24#4"], "tags": ["protocol", "prefix"], "note": "במסירה / המסירה"},
+  {"id": "p05", "question": "מה הפיצוי לקבלן על איחור בעבודות הגמר?", "expected": ["fitout_herzliya_pituach#4"], "tags": ["works", "prefix"], "note": "לקבלן / הקבלן, בעבודות / העבודות"},
+  {"id": "p06", "question": "כמה זמן תימשך הבנייה בסוקולוב?", "expected": ["renewal_sokolov_herzliya#7"], "tags": ["renewal", "prefix"], "note": "הבנייה / בנייה, בסוקולוב / סוקולוב"},
 
-  {"id": "u01", "question": "מה גובה הארנונה בהוד השרון?", "expected": [], "tags": ["unanswerable"]},
-  {"id": "u02", "question": "האם יש בריכה במגדלי הפארק?", "expected": [], "tags": ["unanswerable"]},
-  {"id": "u03", "question": "מי הקבלן המבצע של מתחם השקמים?", "expected": [], "tags": ["unanswerable"]}
+  {"id": "u01", "question": "מה גובה הארנונה בגני הפרחים?", "expected": [], "tags": ["unanswerable"]},
+  {"id": "u02", "question": "האם יש בריכה בפרויקט גני הפרחים?", "expected": [], "tags": ["unanswerable"]},
+  {"id": "u03", "question": "מי האדריכל של הפינוי-בינוי בסוקולוב?", "expected": [], "tags": ["unanswerable"]}
 ]

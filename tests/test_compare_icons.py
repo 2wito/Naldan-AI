@@ -26,8 +26,8 @@ def _search_steps(res):
 
 
 def test_two_documents_are_searched_one_by_one(client):
-    ids = ["lease_ahuza_120", "lease_kfar_saba"]
-    res = client.post("/api/chat", json={"question": "תשווה בין החוזים: שכר דירה ופיקדון", "collection": "demo",
+    ids = ["sale_ganei_haprahim", "lease_alon_hayam_tower"]
+    res = client.post("/api/chat", json={"question": "תשווה בין החוזים: מחיר, דמי שכירות וערבות", "collection": "demo",
                                          "doc_ids": ids}).json()
     assert res["trace"]["scope"]["doc_ids"] == ids
     steps = _search_steps(res)
@@ -39,13 +39,13 @@ def test_two_documents_are_searched_one_by_one(client):
 
 
 def test_comparison_comes_back_as_a_table_with_titles(client):
-    ids = ["lease_ahuza_120", "lease_kfar_saba"]
+    ids = ["sale_ganei_haprahim", "lease_alon_hayam_tower"]
     res = client.post("/api/chat", json={"question": "תשווה בין החוזים", "collection": "demo", "doc_ids": ids}).json()
     comp = res["comparison"]
     assert [c["doc_id"] for c in comp["columns"]] == ids
     assert all(len(r["values"]) == 2 for r in comp["rows"])
     assert set(res["doc_titles"]) >= set(ids)  # the UI shows titles, not ids
-    assert "lease_" not in res["answer"]
+    assert "sale_ganei" not in res["answer"] and "lease_alon" not in res["answer"]
 
 
 def test_comparison_table_is_checked():

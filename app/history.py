@@ -153,7 +153,7 @@ def summary(user_key: str, session_id: str) -> dict | None:
         sources = list(dict.fromkeys(_source(c) for c in r.get("citations") or []))
         if sources:
             lines.append("   מקורות: " + "; ".join(sources))
-    lines += ["", "נוצר ב-Nadlan Copilot. המסמכים באתר הם נתונים לדוגמה בלבד; מידע מהאינטרנט אינו נתון רשמי."]
+    lines += ["", "נוצר ב-Nadlan Copilot. הדגמה בלבד - כל הנתונים בדויים; מידע מהאינטרנט אינו נתון רשמי."]
     parts = [{"question": t["question"], "answer": t["response"].get("answer", ""),
               "comparison": t["response"].get("comparison"),
               "sources": list(dict.fromkeys(_source(c) for c in t["response"].get("citations") or []))} for t in turns]

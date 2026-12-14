@@ -96,7 +96,7 @@ check("chat: temperature 3 rejected", status(post("/chat", json={"question": "x"
 check("chat: missing body 422", status(c.post(API + "/chat"), 422))
 check("chat: wrong type 422", status(post("/chat", json={"question": 5}), 422))
 
-r = post("/chat", json={"question": "האם מותר להחזיק כלב בדירה באחוזה?"})
+r = post("/chat", json={"question": "מה תקופת הבדק לרטיבות ואיטום?"})
 j = r.json() if r.status_code == 200 else {}
 check("chat: demo answer found with citation", j.get("found_in_sources") is True and len(j.get("citations", [])) > 0, str(j)[:200])
 check("chat: trace has totals and steps", "totals" in j.get("trace", {}) and j["trace"].get("steps"), "")
@@ -111,10 +111,10 @@ j = r.json()
 check("chat: defenses off -> our filter skipped (Azure filter may still block)",
       j.get("blocked") is False or j["trace"]["security"].get("azure_content_filter") is True, str(j)[:150])
 
-r = post("/chat", json={"question": "מה גובה הארנונה בהוד השרון?"})
+r = post("/chat", json={"question": "מה גובה הארנונה בבת ים?"})
 check("chat: unknown fact -> not found", r.json().get("found_in_sources") is False)
 
-r = post("/chat", json={"question": "מה הטלפון של השוכרת באחוזה 120?"})
+r = post("/chat", json={"question": "מה הטלפון של הרוכשים בגני הפרחים?"})
 ans = r.json().get("answer", "")
 check("chat: phone masked with defenses on", "05" not in ans.replace("[", ""), ans[:150])
 
@@ -214,8 +214,8 @@ r = upload("reader_check.txt", LEASE.replace(b"1,234", b"2,345"))  # a fresh upl
 uid = r.json().get("id") if r.status_code == 200 else None
 r = c.get(f"{API}/documents/{uid}/text")
 check("reader: uploaded document text", status(r, 200) and len(r.json().get("text", "")) > 100, r.text[:120])
-r = c.get(f"{API}/documents/lease_ahuza_120/text")
-check("reader: seed document text", status(r, 200) and "7,800" in r.json().get("text", ""), r.text[:120])
+r = c.get(f"{API}/documents/sale_ganei_haprahim/text")
+check("reader: seed document text", status(r, 200) and "3,450,000" in r.json().get("text", ""), r.text[:120])
 check("reader: unknown document 404", status(c.get(f"{API}/documents/nope_x/text"), 404))
 if doc_id:
     r = c.get(f"{API}/documents/{doc_id}/original")
@@ -226,7 +226,7 @@ if uid:
     kind = c.get(f"{API}/documents/{uid}").json().get("original")
     r = c.get(f"{API}/documents/{uid}/original")
     check(f"original: sample file ({kind}) served", status(r, 200) and len(r.content) > 100, str(r.status_code))
-check("original: seed document served", status(c.get(f"{API}/documents/lease_ahuza_120/original"), 200))
+check("original: seed document served", status(c.get(f"{API}/documents/sale_ganei_haprahim/original"), 200))
 check("original: unknown document 404", status(c.get(f"{API}/documents/nope_x/original"), 404))
 cfg = c.get(API + "/config").json().get("web_search", {})
 check("web search: listed sites for the explanation", (not cfg.get("enabled")) or "madlan.co.il" in cfg.get("domains", []), str(cfg))

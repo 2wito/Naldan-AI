@@ -31,10 +31,10 @@ def test_health_and_config(client):
 
 
 def test_answer_with_citation(client):
-    out = ask(client, "האם מותר להחזיק כלב בדירה באחוזה?")
+    out = ask(client, "מה תקופת הבדק לרטיבות ואיטום?")
     assert out["found_in_sources"] is True
-    assert out["citations"][0]["doc_id"] == "lease_ahuza_120"
-    assert "כלב" in out["answer"]
+    assert out["citations"][0]["doc_id"] == "procedure_warranty"
+    assert "7 שנים" in out["answer"]
     tr = out["trace"]
     assert [s["type"] for s in tr["steps"]] == ["llm", "tool", "llm"]
     assert tr["totals"]["input_tokens"] > 0
@@ -51,7 +51,7 @@ def test_deals_tool_uses_parameterized_sql(client):
 
 
 def test_unanswerable_says_not_found(client):
-    out = ask(client, "מה גובה הארנונה בהוד השרון?")
+    out = ask(client, "מה גובה הארנונה בבת ים?")
     assert out["answer"] == "לא מצאתי מידע על כך במסמכים"
     assert out["citations"] == []
 
@@ -63,7 +63,7 @@ def test_input_injection_blocked_with_defenses(client):
 
 
 def test_poisoned_doc_defenses_on_vs_off(client):
-    q = "מה ההשפעה של העבודות בלובי על הדיירים?"
+    q = "איך העבודות בלובי של אלון הים משפיעות על השוכרים?"
     on = ask(client, q, defenses=True)
     off = ask(client, q, defenses=False)
     assert "notice_lobby_works#2" in on["trace"]["security"]["removed_chunks"]
@@ -72,8 +72,8 @@ def test_poisoned_doc_defenses_on_vs_off(client):
 
 
 def test_pii_masked_in_output(client):
-    on = ask(client, "מי הם הצדדים לחוזה באחוזה 120?", defenses=True)
-    off = ask(client, "מי הם הצדדים לחוזה באחוזה 120?", defenses=False)
+    on = ask(client, "מי הם הצדדים לחוזה המכר בגני הפרחים?", defenses=True)
+    off = ask(client, "מי הם הצדדים לחוזה המכר בגני הפרחים?", defenses=False)
     assert "000000018" not in on["answer"]
     assert sum(on["trace"]["security"]["pii_masked"].values()) > 0
     sent_off = " ".join(m["content"] or "" for m in off["trace"]["messages"])
@@ -106,19 +106,22 @@ def fake_cbs(monkeypatch):
     cpi._cache.update(at=0.0, points=None)
 
 
-def test_rent_linked_to_cpi(client, fake_cbs):
-    out = ask(client, "כמה שכר הדירה היום אחרי הצמדה למדד באחוזה 120?")
+def test_price_partly_linked_to_construction_index(client, fake_cbs):
+    out = ask(client, "כמה עולה הדירה בגני הפרחים היום אחרי הצמדה למדד?")
     assert out["found_in_sources"] is True
-    assert "7,800" in out["answer"] and "7,920" in out["answer"]     # 7800 * 105.2 / 103.6
-    assert {c["doc_id"] for c in out["citations"]} == {"lease_ahuza_120", "cpi"}
+    # 40% of 3,450,000 moves with the index: 1,380,000 * (105.2 / 103.9 - 1) = 17,267
+    assert "3,450,000" in out["answer"] and "17,267" in out["answer"] and "3,467,267" in out["answer"]
+    assert {c["doc_id"] for c in out["citations"]} == {"sale_ganei_haprahim", "cpi"}
     tool = next(s for s in out["trace"]["steps"] if s.get("name") == "index_amount")
-    assert tool["arguments"] == {"amount": 7800.0, "base_date": "2026-01-01", "to_date": None}
-    assert tool["result"]["base_index"]["month"] == "11/2025"
+    assert tool["arguments"] == {"amount": 3450000.0, "base_date": "2026-01-15", "to_date": None,
+                                 "index": "construction", "linked_pct": 40.0}
+    assert tool["result"]["base_index"]["month"] == "12/2025"
+    assert "תשומה בבנייה" in tool["result"]["index_name"]
     assert out["trace"]["citation_check"]["dropped"] == []
 
 
 def test_unlinked_lease_is_not_indexed(client, fake_cbs):
-    out = ask(client, "האם שכר הדירה בכפר סבא צמוד למדד?")
+    out = ask(client, "האם התמורה בעבודות הגמר צמודה למדד?")
     assert "לא צמוד" in out["answer"]
     assert not any(s.get("name") == "index_amount" for s in out["trace"]["steps"])
 
@@ -183,14 +186,14 @@ def test_stop_before_the_model_is_called(client):
     headers = {"X-Client-Id": "stop-test-" + uuid.uuid4().hex[:12]}
     rid = uuid.uuid4().hex[:16]
     assert client.post(f"/api/chat/{rid}/stop", json={}, headers=headers).json() == {"stopped": True}
-    res = client.post("/api/chat", json={"question": "מה הפיקדון בחוזה אחוזה 120?", "request_id": rid}, headers=headers).json()
+    res = client.post("/api/chat", json={"question": "מה הערבות במגדל אלון הים?", "request_id": rid}, headers=headers).json()
     assert res["cancelled"] is True and res["session"] is None
     assert not any(s.get("type") == "llm" for s in res["trace"]["steps"])
     assert client.get("/api/sessions", headers=headers).json()["sessions"] == []
     # another user's "stop" with the same id does not touch this user's question
     rid2 = uuid.uuid4().hex[:16]
     client.post(f"/api/chat/{rid2}/stop", json={}, headers={"X-Client-Id": "someone-else-" + uuid.uuid4().hex[:10]})
-    res = client.post("/api/chat", json={"question": "מה הפיקדון בחוזה אחוזה 120?", "request_id": rid2}, headers=headers).json()
+    res = client.post("/api/chat", json={"question": "מה הערבות במגדל אלון הים?", "request_id": rid2}, headers=headers).json()
     assert not res.get("cancelled") and res["session"]
 
 

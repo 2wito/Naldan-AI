@@ -154,5 +154,5 @@ def render_html(s: dict) -> str:
 <h2 style="font-size:16px;margin:22px 0 10px">השאלות והתשובות</h2>
 {turns}
 <p style="font-size:12px;color:#6e6e73;margin-top:24px;border-top:1px solid #e5e5ea;padding-top:12px">
-המסמכים באתר הם נתונים לדוגמה בלבד. מידע מהאינטרנט אינו נתון רשמי. המייל נשלח לבקשתך מתוך האתר.</p>
+הדגמה בלבד - כל הנתונים בדויים. מידע מהאינטרנט אינו נתון רשמי. המייל נשלח לבקשתך מתוך האתר.</p>
 </div></body></html>"""

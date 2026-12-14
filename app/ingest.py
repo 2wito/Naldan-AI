@@ -102,6 +102,7 @@ def ingest(reset: bool = False) -> dict:
         _insert_chunks(conn, rows, vectors)
         n_deals = _load_deals(conn)
         db.set_meta(conn, "embedding_signature", embedding_signature())
+        db.set_meta(conn, "seed_signature", seed_signature())
 
     return {
         "documents": len(docs),
@@ -156,8 +157,19 @@ def clear_old_uploads(conn) -> int | None:
     return n
 
 
+def seed_signature() -> str:
+    """Hash of the sample documents and the deals table: when they change, the next start reloads them."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for path in sorted(DOCS_DIR.glob("*.md")) + [DATA_DIR / "deals.csv"]:
+        h.update(path.name.encode())
+        h.update(path.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def ensure_ingested() -> dict | None:
-    """Startup hook: ingest if empty, or re-ingest if the embedding provider changed."""
+    """Startup hook: ingest if empty, or re-ingest if the embedding provider or the sample content changed."""
     db.init_db()
     # Several gunicorn workers start at once: an advisory lock lets only one ingest.
     with db.pool().connection() as conn:
@@ -167,8 +179,11 @@ def ensure_ingested() -> dict | None:
             cleared = clear_old_uploads(conn)
             seed = conn.execute("SELECT count(*) FROM documents WHERE source = 'seed'").fetchone()[0]
             stored = db.get_meta(conn, "embedding_signature")
-            if seed == 0 or stored != embedding_signature() or cleared is not None:
+            content_changed = db.get_meta(conn, "seed_signature") != seed_signature()
+            if seed == 0 or stored != embedding_signature() or cleared is not None or content_changed:
                 result = ingest(reset=True)
+                if content_changed:
+                    result["sample_content_replaced"] = True
                 if stored != embedding_signature():
                     result["uploads_reembedded"] = reembed_uploads()
                 if cleared is not None:

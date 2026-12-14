@@ -39,6 +39,13 @@ FIELD_TYPES = {
     "notice_period_days": "integer",
     "rent_increase": "string",
     "signed_date": "string",
+    # Sale contracts and development projects
+    "purchase_price": "number",
+    "area_sqm": "number",
+    "rooms": "number",
+    "delivery_date": "string",
+    "indexation": "string",
+    "buyer_guarantee": "string",
 }
 
 SYSTEM_PROMPT = """You extract structured data from one real-estate document (Hebrew or English).
@@ -50,7 +57,8 @@ Rules:
 5. city: the city of the property, as written in the document.
 6. summary_he: 2-3 sentences in Hebrew, even if the document is in English.
 7. tags: 3-8 short tags in Hebrew that help find the document (type, city, notable terms such as "חיות מחמד מותרות").
-8. other_fields: up to 8 important facts that do not fit the fixed fields (name, value, quote)."""
+8. other_fields: up to 8 important facts that do not fit the fixed fields (name, value, quote).
+9. Sale contracts: purchase_price is the full price as stated; indexation is the index the price is linked to and which part (e.g. "40% צמוד למדד תשומות הבנייה"); buyer_guarantee is the security the buyer gets for payments (e.g. a bank guarantee under the Sale Law); delivery_date is the promised handover date. In a lease, indexation is the index the rent is linked to."""
 
 
 def _field_schema(json_type: str) -> dict:
@@ -158,6 +166,19 @@ def _to_iso(date_str: str, day_first: bool) -> str | None:
         except ValueError:
             continue
     return None
+
+
+HE_MONTHS = "ינואר|פברואר|מרץ|מרס|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר"
+_HE_MONTH_NUM = {m: i for i, m in enumerate("ינואר פברואר מרץ אפריל מאי יוני יולי אוגוסט ספטמבר אוקטובר נובמבר דצמבר".split(), 1)}
+_HE_MONTH_NUM["מרס"] = 3
+
+
+def _he_date(s: str) -> str | None:
+    """"30 בספטמבר 2028" or 30.09.2028 -> 2028-09-30."""
+    m = re.match(r"(\d{1,2})\s+ב(\S+)\s+(\d{4})", s.strip())
+    if m and m.group(2) in _HE_MONTH_NUM:
+        return f"{int(m.group(3)):04d}-{_HE_MONTH_NUM[m.group(2)]:02d}-{int(m.group(1)):02d}"
+    return _to_iso(s, True)
 
 
 def _num(s: str) -> float | None:
@@ -270,6 +291,24 @@ def _extract_mock(text: str, filename: str, language: str) -> tuple[dict, dict]:
         if re.search(r"מותר|רשאי", s):
             put("pets_allowed", True, s.strip())
             break
+
+    # Hebrew: sale contracts and developer documents
+    v, q = _find(rf"(?:התמורה|מחיר(?:\s+הדירה)?)[^\n]{{0,40}}?{AMOUNT}\s*(?:ש\"?ח|₪)", text, 0)
+    put("purchase_price", _num(v) if v and doc_type == "sale_contract" else None, q)
+    if v and doc_type == "sale_contract":
+        put("currency", "ILS", q)
+    v, q = _find(r"בשטח\s+(?:של\s+)?([\d,.]+)\s*מ\"?ר", text, 0)
+    put("area_sqm", _num(v) if v else None, q)
+    v, q = _find(r"(?:בת|דירת|בן)\s+(\d(?:\.5)?)\s+חדרים", text, 0)
+    put("rooms", _num(v) if v else None, q)
+    v, q = _find(rf"מועד\s+(?:ה)?מסירה[^\n]{{0,30}}?(\d{{1,2}}\s+ב(?:{HE_MONTHS})\s+\d{{4}}|{DATE_HE})", text, 0)
+    put("delivery_date", _he_date(v) if v else None, q)
+    for m in re.finditer(r"[^.\n]*צמוד(?:ים|ה|ות)?\s+למדד[^.\n]*", text):
+        put("indexation", m.group(0).strip(), m.group(0).strip())
+        break
+    for m in re.finditer(r"[^.\n]*(?:ערבות\s+בנקאית\s+לפי\s+חוק\s+המכר|הבטחת\s+השקעות)[^.\n]*", text):
+        put("buyer_guarantee", m.group(0).strip(), m.group(0).strip())
+        break
 
     if f["monthly_rent"]["value"] is not None and f["currency"]["value"] is None:
         put("currency", "USD" if "$" in (f["monthly_rent"]["quote"] or "") else None, f["monthly_rent"]["quote"])

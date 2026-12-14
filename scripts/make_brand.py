@@ -107,7 +107,7 @@ def og_card() -> Image.Image:
         d.ellipse((cx - 7 * S, cy - 7 * S, cx + 7 * S, cy + 7 * S), fill=color)
         y += 70 * S
 
-    text_right(d, R, 590 * S, he("אב טיפוס · נתונים בדויים לדוגמה בלבד"), font(REG, 22), MUTED)
+    text_right(d, R, 590 * S, he("הדגמה בלבד - כל הנתונים בדויים"), font(REG, 22), MUTED)
 
     # Left column: a chat card answering a real question from the sample documents.
     cx0, cy0, cx1, cy1 = 70 * S, 110 * S, 500 * S, 520 * S
@@ -139,7 +139,7 @@ def og_card() -> Image.Image:
 
     # User bubble (blue, right-to-left reading puts it on the right edge in Hebrew UI: start side)
     bf = font(REG, 24)
-    q = he("כמה שכירות משלמים פה?")
+    q = he("מתי מועד המסירה?")
     qw = d.textlength(q, font=bf)
     bx1 = cx1 - 32 * S
     by = cy0 + 146 * S
@@ -147,8 +147,8 @@ def og_card() -> Image.Image:
     d.text((bx1 - 22 * S - qw, by + 11 * S), q, font=bf, fill="white")
 
     # Bot bubble (gray, left side) with a citation pill
-    a1 = he('דמי השכירות החודשיים הם')
-    a2 = he('7,800 ש"ח.')
+    a1 = he('מועד המסירה של הדירה הוא')
+    a2 = he('30 בספטמבר 2028.')
     ax0 = cx0 + 32 * S
     ay = by + 88 * S
     aw = max(d.textlength(a1, font=bf), d.textlength(a2, font=bf))
@@ -156,7 +156,7 @@ def og_card() -> Image.Image:
     text_right(d, int(ax0 + aw + 22 * S), ay + 14 * S, a1, bf, INK)
     text_right(d, int(ax0 + aw + 22 * S), ay + 50 * S, a2, bf, INK)
     cf = font(SEMI, 19)
-    cite = "lease_ahuza_120 §4"
+    cite = "sale_ganei_haprahim §5"
     cw = d.textlength(cite, font=cf)
     px1 = ax0 + aw + 22 * S
     d.rounded_rectangle((px1 - cw - 28 * S, ay + 98 * S, px1, ay + 132 * S), radius=17 * S, fill="white")

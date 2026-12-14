@@ -673,6 +673,12 @@ function hostOf(url) {
 }
 
 const CONF = { high: "ביטחון גבוה", medium: "ביטחון בינוני", low: "ביטחון נמוך" };
+// Which CBS index the answer used: the CPI, or the construction inputs index of a developer contract.
+function indexLabel(res) {
+  const step = ((res.trace || {}).steps || []).find((s) => s.name === "index_amount" && s.result);
+  return step && step.result.index === "construction" ? "מדד תשומות הבנייה" : "מדד המחירים לצרכן";
+}
+
 function renderAnswer(res, question) {
   const cls = res.blocked ? "blocked" : res.found_in_sources ? "" : "not-found";
   // One chip per source: many fields or quotes from the same document become one chip with its title.
@@ -691,7 +697,7 @@ function renderAnswer(res, question) {
         : c.doc_id === "web" && /^https?:\/\//.test(c.section)
         ? `<a class="tag web-tag" href="${esc(c.section)}" target="_blank" rel="noopener noreferrer" title="${esc(c.quote)}">מקור באינטרנט: ${esc(hostOf(c.section))}</a>`
         : c.doc_id === "cpi"
-        ? `<a class="tag cpi-tag" href="https://www.cbs.gov.il/he/Pages/default.aspx" target="_blank" rel="noopener" title="${esc(c.quote)}">מקור: מדד המחירים לצרכן, הלמ"ס (נתון חי)</a>`
+        ? `<a class="tag cpi-tag" href="https://www.cbs.gov.il/he/Pages/default.aspx" target="_blank" rel="noopener" title="${esc(c.quote)}">מקור: ${esc(indexLabel(res))}, הלמ"ס (נתון חי)</a>`
         : c.section === "fields"
         ? `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="fields" data-quote="${esc(c.quote)}" title="${esc(c.quotes.join("\n"))}">שדות: ${esc(short(c.doc_id))}${c.quotes.length > 1 ? ` <span class="num">(${c.quotes.length})</span>` : ""}</button>`
         : `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="${esc(c.section)}" title="${esc(c.quotes.join("\n"))}">${esc(short(c.doc_id))} §${esc(c.section)}</button>`
@@ -926,9 +932,11 @@ function renderStep(s) {
       ? `<div class="step-meta">נתון חי מ-API של הלמ"ס (${esc(r.source)}) · ${num(fmt.ms(s.api_ms))}</div>
       <table class="cpi-calc"><tbody>
         <tr><th>סכום בחוזה</th><td>${num(fmt.int(r.amount))}</td></tr>
+        ${r.linked_pct && r.linked_pct !== 100 ? `<tr><th>חלק צמוד</th><td>${num(`${r.linked_pct}%`)}</td></tr>` : ""}
         <tr><th>מדד בסיס</th><td>${num(`${esc(r.base_index.month)}: ${r.base_index.value}`)} <span class="muted">(${esc(r.base_index.base)})</span></td></tr>
         <tr><th>מדד יעד</th><td>${num(`${esc(r.target_index.month)}: ${r.target_index.value}`)}${r.target_index.base !== r.target_index.published_base ? ` <span class="muted">(פורסם ${r.target_index.published_value} בבסיס ${esc(r.target_index.published_base)})</span>` : ""}</td></tr>
         <tr><th>שינוי</th><td>${num(`${r.change_pct}%`)}</td></tr>
+        ${r.indexation_differential !== undefined ? `<tr><th>הפרשי הצמדה</th><td>${num(fmt.int(r.indexation_differential))}</td></tr>` : ""}
         <tr><th>סכום מוצמד</th><td><b>${num(fmt.int(r.indexed_amount))}</b></td></tr>
       </tbody></table>
       <div class="step-meta">${esc(r.rule)}</div>`
@@ -1037,9 +1045,12 @@ const FIELD_LABELS = {
   payment_due_day: "יום תשלום בחודש", late_fee: "קנס איחור", pets_allowed: "חיות מחמד",
   utilities: "חשבונות", parking: "חניה", notice_period_days: "הודעה מוקדמת (ימים)",
   rent_increase: "העלאת שכר דירה", signed_date: "תאריך חתימה",
+  purchase_price: "מחיר רכישה", area_sqm: "שטח (מ\"ר)", rooms: "חדרים", delivery_date: "מועד מסירה",
+  indexation: "הצמדה", buyer_guarantee: "בטוחה לרוכש",
 };
 const DOC_TYPES = { lease: "חוזה שכירות", sale_contract: "חוזה מכר", procedure: "נוהל", project: "פרויקט",
-  notice: "הודעה", invoice: "חשבונית", plan: "תוכנית", other: "אחר" };
+  notice: "הודעה", invoice: "חשבונית", plan: "התחדשות עירונית", spec: "מפרט טכני", works: "הסכם עבודות",
+  protocol: "פרוטוקול מסירה", other: "אחר" };
 const LANGS = { he: "עברית", en: "אנגלית", mixed: "עברית ואנגלית", other: "אחר" };
 const folderName = (n) => (n === "demo" ? "מסמכי דוגמה" : n);
 const DEMO_ICON = "📚";
@@ -1260,7 +1271,7 @@ async function runUploads(folder, items) {
 
 function fieldValue(key, v, currency) {
   if (key === "pets_allowed") return v ? "מותר" : "אסור";
-  if ((key === "monthly_rent" || key === "security_deposit") && typeof v === "number") {
+  if ((key === "monthly_rent" || key === "security_deposit" || key === "purchase_price") && typeof v === "number") {
     const sym = { USD: "$", ILS: "ש\"ח", EUR: "€" }[currency] || currency || "";
     return sym === "$" ? `$${v.toLocaleString("en-US")}` : `${v.toLocaleString("en-US")} ${sym}`;
   }

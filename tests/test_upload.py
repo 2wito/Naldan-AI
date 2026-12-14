@@ -353,8 +353,8 @@ def test_fields_tool_without_scope_does_not_return_every_document(uploaded):
     from app.agent import tool_get_document_fields
 
     ctx = {"doc_id": None, "collection": None, "defenses": True, "security": {"pii_masked": {}}, "field_docs": set()}
-    out, detail = tool_get_document_fields({"collection": None, "doc_id": "אחוזה 120"}, ctx)
-    assert detail["ignored_doc_id"] == "אחוזה 120" and detail["documents"] == []   # seed docs have no fields
+    out, detail = tool_get_document_fields({"collection": None, "doc_id": "גני הפרחים"}, ctx)
+    assert detail["ignored_doc_id"] == "גני הפרחים" and detail["documents"] == []   # seed docs have no fields
     assert "search_documents" in _json.loads(out)["note"]
     title = next(d["title"] for d in uploaded if d["title"])
     _, detail = tool_get_document_fields({"collection": None, "doc_id": title}, ctx)
@@ -367,7 +367,7 @@ def test_document_text_for_upload_and_seed(uploaded):
 
     out = document_text(uploaded[0]["id"])
     assert "monthly rent of $2,850.00" in out["text"] and out["source"] == "upload"
-    seed = document_text("lease_ahuza_120")
+    seed = document_text("sale_ganei_haprahim")
     assert seed["source"] == "seed" and len(seed["text"]) > 200
 
 

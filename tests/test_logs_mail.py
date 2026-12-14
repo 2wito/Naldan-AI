@@ -32,7 +32,7 @@ def events_of(client, request_id):
 
 
 def test_a_chat_leaves_a_story_under_one_request_id(client):
-    question = "האם מותר להחזיק כלב בדירה באחוזה?"
+    question = "מה תקופת הבדק לרטיבות ואיטום?"
     r = client.post("/api/chat", json={"question": question}, headers=browser())
     rid = r.headers["X-Request-ID"]
     codes = [e["code"] for e in events_of(client, rid)]

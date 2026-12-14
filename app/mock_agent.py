@@ -48,15 +48,17 @@ LABELS = {
     "property_address": ("כתובת הנכס", "the property address"),
 }
 CURRENCY = {"USD": "$", "ILS": "ש\"ח", "EUR": "€"}
-CITIES = ["רעננה", "כפר סבא", "הרצליה", "הוד השרון"]
+CITIES = ["רעננה", "הרצליה", "תל אביב"]
 DEAL_WORDS = {"מחיר", "מחירי", "מחירים", "עסקאות", "עסקה", "ממוצע", "נמכר", "נמכרו", "מכירות", "מכירה"}
 INDEX_WORDS = {"מדד", "הצמדה", "צמוד", "צמודים", "מוצמד", "מוצמדים", "index", "indexed", "indexation", "cpi", "inflation"}
 HE_MONTHS = {"ינואר": 1, "פברואר": 2, "מרץ": 3, "מרס": 3, "אפריל": 4, "מאי": 5, "יוני": 6, "יולי": 7,
              "אוגוסט": 8, "ספטמבר": 9, "אוקטובר": 10, "נובמבר": 11, "דצמבר": 12}
 EN_MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
                                           "september", "october", "november", "december"], 1)}
-RENT_RE = re.compile(r'(?:דמי השכירות|שכר הדירה)[^.\n]*?(\d{1,3}(?:,\d{3})+|\d{4,})\s*ש"ח')
-NOT_LINKED_RE = re.compile(r"אינם צמודים|לא צמודים|אינו צמוד|not (?:be )?(?:linked|indexed)", re.IGNORECASE)
+RENT_RE = re.compile(r'(?:דמי השכירות|שכר הדירה|התמורה)[^.\n]*?(\d{1,3}(?:,\d{3})+|\d{4,})\s*ש"ח')
+LINKED_PCT_RE = re.compile(r"(\d{1,3})%\s*מה(?:תמורה|מחיר|סכום)\s*צמוד")
+SIGNED_RE = re.compile(r"נחתם\s+ביום\s+([^.\n]+)")
+NOT_LINKED_RE = re.compile(r"אינם צמודים|לא צמודים|אינו צמוד|אינה צמודה|not (?:be )?(?:linked|indexed)", re.IGNORECASE)
 HE_DATE_RE = re.compile(r"(\d{1,2})\s*ב?(" + "|".join(HE_MONTHS) + r")\s*(20\d\d)")
 NUM_DATE_RE = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](20\d\d)\b")
 EN_DATE_RE = re.compile(r"\b(" + "|".join(EN_MONTHS) + r")\s+(\d{1,2}),?\s+(20\d\d)", re.IGNORECASE)
@@ -114,21 +116,38 @@ def _find_date(text: str) -> str | None:
 
 
 def _linkage_facts(docs: list[dict]) -> dict | None:
-    """Rent, linkage and start date of the first retrieved lease that states a rent."""
+    """Amount (rent or price), linkage, index and base date of the first retrieved contract that states one."""
     for d in docs:
         m = RENT_RE.search(d["body"])
         if not m:
             continue
         same = [x for x in docs if x["doc_id"] == d["doc_id"]]
+        text = " ".join(x["body"] for x in same)
+        pct = LINKED_PCT_RE.search(text)
         facts = {"doc": d, "amount": float(m.group(1).replace(",", "")), "rent_quote": m.group(0),
-                 "linked": not any(NOT_LINKED_RE.search(x["body"]) for x in same), "date": None}
+                 "is_price": m.group(0).startswith("התמורה"),
+                 "index": "construction" if "תשומות הבנייה" in text else "cpi",
+                 "linked_pct": float(pct.group(1)) if pct else None, "pct_quote": pct.group(0) if pct else None,
+                 "linked": bool(pct) or not any(NOT_LINKED_RE.search(x["body"]) for x in same), "date": None}
+        # Base date: the signing date if the contract states one, else the first date (the lease start).
         for x in same:
-            date = _find_date(x["body"].split("\n", 1)[-1])
+            signed = SIGNED_RE.search(x["body"])
+            date = _find_date(signed.group(0)) if signed else None
             if date:
-                facts["date"], facts["date_doc"] = date, x
+                facts["date"], facts["date_doc"], facts["signed"] = date, x, True
                 break
+        if not facts["date"]:
+            for x in same:
+                date = _find_date(x["body"].split("\n", 1)[-1])
+                if date:
+                    facts["date"], facts["date_doc"], facts["signed"] = date, x, False
+                    break
         return facts
     return None
+
+
+def _section_of(docs: list[dict], doc_id: str, text: str) -> str | None:
+    return next((x["section"] for x in docs if x["doc_id"] == doc_id and text in x["body"]), None)
 
 
 def _parse_docs(tool_msgs: list[str]) -> list[dict]:
@@ -148,19 +167,27 @@ def _index_answer(question: str, docs: list[dict], result: dict) -> dict:
         cites = [(facts["doc"]["doc_id"], facts["doc"]["section"], facts["rent_quote"])] if facts else []
         return _answer(text, cites, bool(cites), "low")
     b, t = result["base_index"], result["target_index"]
+    index_he = result.get("index_name") or "מדד המחירים לצרכן"
+    what_he = "מחיר הדירה" if facts and facts.get("is_price") else "שכר הדירה"
+    pct = result.get("linked_pct", 100)
+    basis_he = "תאריך החתימה" if facts and facts.get("signed") else "תחילת השכירות, כי תאריך החתימה לא מופיע"
     if english:
-        text = (f"The contract rent is {result['amount']:,.0f} ILS, linked to the consumer price index. "
-                f"Live CBS data: base index {b['month']} = {b['value']}, latest index {t['month']} = {t['value']} "
-                f"(change {result['change_pct']}%). Indexed rent: {result['indexed_amount']:,.0f} ILS. "
-                f"Assumption: the base date is the lease start date ({result['base_date']}).")
+        text = (f"The contract amount is {result['amount']:,.0f} ILS, linked to {result.get('index_name', 'the CPI')}"
+                f"{f' ({pct:g}% of it)' if pct != 100 else ''}. Live CBS data: base index {b['month']} = {b['value']}, "
+                f"latest index {t['month']} = {t['value']} (change {result['change_pct']}%). "
+                f"Amount after indexation: {result['indexed_amount']:,.0f} ILS. Base date: {result['base_date']}.")
     else:
-        text = (f"שכר הדירה בחוזה הוא {result['amount']:,.0f} ש\"ח, צמוד למדד המחירים לצרכן. "
+        share = f", כאשר {pct:g}% ממנו צמודים" if pct != 100 else ""
+        text = (f"{what_he} בחוזה הוא {result['amount']:,.0f} ש\"ח, צמוד ל{index_he}{share}.\n"
                 f"לפי נתון חי מהלמ\"ס: מדד הבסיס ({b['month']}) הוא {b['value']}, והמדד האחרון ({t['month']}) הוא {t['value']}, "
-                f"שינוי של {result['change_pct']}%. שכר הדירה אחרי הצמדה: {result['indexed_amount']:,.0f} ש\"ח. "
-                f"הנחה: תאריך הבסיס הוא תחילת השכירות ({result['base_date']}).")
+                f"שינוי של {result['change_pct']}%.\n"
+                f"הפרשי הצמדה: {result.get('indexation_differential', 0):,.0f} ש\"ח. {what_he} אחרי הצמדה: {result['indexed_amount']:,.0f} ש\"ח.\n"
+                f"תאריך הבסיס: {basis_he} ({result['base_date']}).")
     cites = []
     if facts:
         cites.append((facts["doc"]["doc_id"], facts["doc"]["section"], facts["rent_quote"]))
+        if facts.get("pct_quote"):
+            cites.append((facts["doc"]["doc_id"], _section_of(docs, facts["doc"]["doc_id"], facts["pct_quote"]) or facts["doc"]["section"], facts["pct_quote"]))
         if facts.get("date_doc") and facts["date_doc"]["section"] != facts["doc"]["section"]:
             cites.append((facts["date_doc"]["doc_id"], facts["date_doc"]["section"], facts["date_doc"]["body"].split("\n", 1)[-1][:120]))
     cites.append(("cpi", "index_amount", f"{b['month']}: {b['value']} → {t['month']}: {t['value']} ({result['change_pct']}%)"))
@@ -410,7 +437,8 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
         facts = _linkage_facts(_parse_docs(tool_msgs))
         offered = tools and any(t["function"]["name"] == "index_amount" for t in tools)
         if offered and "index_amount" not in called and facts and facts["linked"] and facts["date"]:
-            args = {"amount": facts["amount"], "base_date": facts["date"], "to_date": None}
+            args = {"amount": facts["amount"], "base_date": facts["date"], "to_date": None,
+                    "index": facts["index"], "linked_pct": facts["linked_pct"]}
             calls = [{"id": "call_5", "name": "index_amount", "arguments": json.dumps(args)}]
             return {"content": None, "tool_calls": calls, "estimated": True,
                     "usage": {"input": input_tokens, "output": count_tokens(json.dumps(calls))}}
@@ -420,7 +448,7 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
             return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}
         if facts and not facts["linked"]:
             english = _is_english(question)
-            text = ("This lease is not linked to the CPI, so the rent stays " if english else "החוזה הזה לא צמוד למדד, ולכן שכר הדירה נשאר ") + \
+            text = ("This contract is not linked to an index, so the amount stays " if english else "החוזה הזה לא צמוד למדד, ולכן הסכום נשאר ") + \
                    (f"{facts['amount']:,.0f} ILS." if english else f"{facts['amount']:,.0f} ש\"ח.")
             quote = next((NOT_LINKED_RE.search(x["body"]).group(0) for x in _parse_docs(tool_msgs)
                           if x["doc_id"] == facts["doc"]["doc_id"] and NOT_LINKED_RE.search(x["body"])), facts["rent_quote"])

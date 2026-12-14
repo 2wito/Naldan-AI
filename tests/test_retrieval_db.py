@@ -21,9 +21,9 @@ def test_poisoned_chunk_flagged_and_pii_counted():
 
     with db.pool().connection() as conn:
         susp = conn.execute("SELECT doc_id, section FROM chunks WHERE suspicious").fetchall()
-        pii = conn.execute("SELECT pii_count FROM chunks WHERE doc_id='lease_ahuza_120' AND section=1").fetchone()[0]
+        pii = conn.execute("SELECT pii_count FROM chunks WHERE doc_id='sale_ganei_haprahim' AND section=1").fetchone()[0]
     assert susp == [("notice_lobby_works", 2)]
-    assert pii == 6  # 2 IDs, 2 phones, 2 emails
+    assert pii == 4  # 2 IDs, 1 phone, 1 email
 
 
 @pytest.mark.parametrize("mode", ["vector", "keyword_raw", "keyword", "hybrid", "hybrid_raw"])
@@ -42,16 +42,16 @@ def test_prefix_handling_helps_keyword():
     raw = search("בגרייס", mode="keyword_raw")
     heb = search("בגרייס", mode="keyword")
     assert raw["results"] == []
-    assert heb["results"][0]["key"] == "lease_office_raanana#4"
+    assert heb["results"][0]["key"] == "lease_alon_hayam_tower#5"
 
 
 def test_hybrid_has_rrf_and_cache_hit():
     from app.retrieval import search
 
-    q = "כמה עולה פנטהאוז במגדלי הפארק"
+    q = "כמה עולה הזזת קיר גבס בגני הפרחים"
     first = search(q, mode="hybrid")
     second = search(q, mode="hybrid")
     assert first["results"][0]["rrf"] is not None
     assert second["cache_hit"] is True
     assert second["embedding_tokens"] == 0
-    assert any(r["doc_id"] == "project_park_towers" for r in first["results"])
+    assert any(r["doc_id"] == "spec_ganei_haprahim" for r in first["results"])

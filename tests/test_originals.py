@@ -37,7 +37,7 @@ def test_text_pdfs_have_a_text_layer_and_scans_do_not():
             assert reader.pages[0].images, path.name
         elif path.suffix == ".pdf":
             parsed = extract_text(path.name, path.read_bytes())
-            assert "לדוגמה" in parsed.text, path.name
+            assert "הדגמה בלבד" in parsed.text, path.name
 
 
 def test_word_preview_paragraphs():
@@ -47,7 +47,7 @@ def test_word_preview_paragraphs():
     assert title["bold"] and title["size"] >= 16 and title["text"]
     assert any(p["fill"] for p in paras), "the 'sample only' note is shaded"
     assert all(p["color"] is None or len(p["color"]) == 6 for p in paras)
-    assert any("לדוגמה" in p["text"] for p in paras)
+    assert any("הדגמה בלבד" in p["text"] for p in paras)
 
 
 def test_word_preview_ignores_unsafe_style_values():
