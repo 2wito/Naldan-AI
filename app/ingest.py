@@ -30,6 +30,20 @@ from app.tokens import count_tokens, embedding_cost
 INGEST_LOCK_ID = 727001  # arbitrary constant for pg_advisory_lock
 SEED_COLLECTION = "demo"
 MAX_CHUNKS_PER_UPLOAD = 200
+ORIGINALS_DIR = DOCS_DIR / "originals"
+# Bump to clear every uploaded file and user folder once, on the next start (see ensure_ingested).
+CONTENT_VERSION = "2"
+
+
+def seed_original(doc_id: str):
+    """The file a sample document is shown as: a rendered PDF, Word file or scan
+    (scripts/make_seed_originals.py), else its Markdown source. Never a path outside data/docs."""
+    for ext in (".pdf", ".scan.pdf", ".docx"):
+        path = (ORIGINALS_DIR / f"{doc_id}{ext}").resolve()
+        if path.parent == ORIGINALS_DIR.resolve() and path.exists():
+            return path
+    path = (DOCS_DIR / f"{doc_id}.md").resolve()
+    return path if path.parent == DOCS_DIR.resolve() and path.exists() else None
 
 
 class UploadError(ValueError):
@@ -76,11 +90,13 @@ def ingest(reset: bool = False) -> dict:
         if reset:
             conn.execute("DELETE FROM documents WHERE source = 'seed'")  # chunks cascade
         for doc in docs:
+            original = seed_original(doc.doc_id)
             conn.execute(
-                """INSERT INTO documents (id, title, doc_type, collection, source, language)
-                   VALUES (%s, %s, %s, %s, 'seed', 'he')
-                   ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, doc_type = EXCLUDED.doc_type""",
-                (doc.doc_id, doc.title, doc.doc_type, SEED_COLLECTION),
+                """INSERT INTO documents (id, title, doc_type, collection, source, language, filename)
+                   VALUES (%s, %s, %s, %s, 'seed', 'he', %s)
+                   ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, doc_type = EXCLUDED.doc_type,
+                       filename = EXCLUDED.filename""",
+                (doc.doc_id, doc.title, doc.doc_type, SEED_COLLECTION, original.name if original else None),
             )
             conn.execute("DELETE FROM chunks WHERE doc_id = %s", (doc.doc_id,))
         _insert_chunks(conn, rows, vectors)
@@ -128,6 +144,18 @@ def reembed_uploads() -> int:
     return len(docs)
 
 
+def clear_old_uploads(conn) -> int | None:
+    """Once per CONTENT_VERSION: delete every uploaded document and every folder except the
+    sample folder, so the site starts clean with the new sample documents. Returns how many
+    documents were deleted, or None when this version already ran."""
+    if db.get_meta(conn, "content_version") == CONTENT_VERSION:
+        return None
+    n = conn.execute("DELETE FROM documents WHERE source = 'upload'").rowcount  # chunks cascade
+    conn.execute("DELETE FROM collections WHERE name <> %s", (SEED_COLLECTION,))
+    db.set_meta(conn, "content_version", CONTENT_VERSION)
+    return n
+
+
 def ensure_ingested() -> dict | None:
     """Startup hook: ingest if empty, or re-ingest if the embedding provider changed."""
     db.init_db()
@@ -136,12 +164,15 @@ def ensure_ingested() -> dict | None:
         conn.autocommit = True
         conn.execute("SELECT pg_advisory_lock(%s)", (INGEST_LOCK_ID,))
         try:
+            cleared = clear_old_uploads(conn)
             seed = conn.execute("SELECT count(*) FROM documents WHERE source = 'seed'").fetchone()[0]
             stored = db.get_meta(conn, "embedding_signature")
-            if seed == 0 or stored != embedding_signature():
+            if seed == 0 or stored != embedding_signature() or cleared is not None:
                 result = ingest(reset=True)
                 if stored != embedding_signature():
                     result["uploads_reembedded"] = reembed_uploads()
+                if cleared is not None:
+                    result["cleared_uploads"] = cleared
                 return result
             return None
         finally:

@@ -20,11 +20,11 @@ from pydantic import BaseModel, Field
 from app import db, history, logbook, mailer, mcp_web, ratelimit
 from app.agent import run_chat
 from app.config import DOCS_DIR, ROOT, deployment_info, settings
-from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload
+from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload, seed_original
 from app.ocr import ocr_available
-from app.parsing import ALLOWED_EXTENSIONS, ParseError
+from app.parsing import ALLOWED_EXTENSIONS, ParseError, docx_paragraphs
 from app.retrieval import MODES, search
-from app.tokens import ENCODING_NAME, count_tokens, token_breakdown
+from app.tokens import ENCODING_NAME
 
 log = logging.getLogger("nadlan")
 
@@ -354,25 +354,6 @@ def search_compare(req: SearchRequest):
     return {"query": req.query, "results": {m: search(req.query, m, req.top_k) for m in req.modes}}
 
 
-class TokensRequest(BaseModel):
-    texts: list[str] = Field(min_length=1, max_length=10)
-
-
-@api.post("/tokens", dependencies=[limits("light")])
-def tokens(req: TokensRequest):
-    out = []
-    for text in req.texts:
-        n = count_tokens(text)
-        out.append({
-            "text": text,
-            "chars": len(text),
-            "count": n,
-            "tokens": token_breakdown(text),
-            "input_cost_usd": n * settings.price_chat_input / 1e6,
-        })
-    return {"encoding": ENCODING_NAME, "items": out}
-
-
 class EvalsRequest(BaseModel):
     top_k: int = Field(5, ge=1, le=10)
 
@@ -390,7 +371,7 @@ def documents(collection: str | None = None):
         rows = conn.execute(
             """SELECT d.id, d.title, d.doc_type, count(c.id), coalesce(sum(c.token_count), 0),
                       count(*) FILTER (WHERE c.suspicious), coalesce(sum(c.pii_count), 0),
-                      d.collection, d.source, d.language, d.tags, d.filename, d.original IS NOT NULL
+                      d.collection, d.source, d.language, d.tags, d.filename, d.processing, d.original IS NOT NULL
                FROM documents d LEFT JOIN chunks c ON c.doc_id = d.id
                WHERE %(c)s::text IS NULL OR d.collection = %(c)s::text
                GROUP BY d.id ORDER BY d.collection, d.source, d.id""",
@@ -398,7 +379,8 @@ def documents(collection: str | None = None):
         ).fetchall()
     keys = ["id", "title", "doc_type", "chunks", "tokens", "suspicious_chunks", "pii_count",
             "collection", "source", "language", "tags", "filename"]
-    return [{**dict(zip(keys, r[:-1])), "original": original_kind(r[8], r[11], r[12])} for r in rows]
+    return [{**dict(zip(keys, r[:12])), "original": original_kind(r[8], r[11], r[13]),
+             "scanned": _scanned(r[8], r[11], r[12])} for r in rows]
 
 
 # What the original file is, for the viewer: pdf / image / word / text, or None when it was not kept
@@ -421,10 +403,17 @@ def _ext(filename: str | None) -> str:
 
 def original_kind(source: str, filename: str | None, stored: bool) -> str | None:
     if source == "seed":
-        return "text"
+        return ORIGINAL_TYPES.get(_ext(filename), ("text", None))[0]
     if not stored:
         return None
     return ORIGINAL_TYPES.get(_ext(filename), (None, None))[0]
+
+
+def _scanned(source: str, filename: str | None, processing) -> bool:
+    """Scanned = the text came from an image. Uploads: an OCR step ran. Sample documents: a .scan.pdf original."""
+    if source == "seed":
+        return (filename or "").endswith(".scan.pdf")
+    return any(s.get("step") == "ocr" for s in ((processing or {}).get("steps") or []))
 
 
 @api.get("/documents/{doc_id}/original")
@@ -437,10 +426,10 @@ def document_original(doc_id: str, download: bool = False):
         raise HTTPException(404, "המסמך לא נמצא")
     source, filename, data = row
     if source == "seed":
-        path = (DOCS_DIR / f"{doc_id}.md").resolve()
-        if path.parent != DOCS_DIR.resolve() or not path.exists():
+        path = seed_original(doc_id)  # the rendered PDF / Word / scan, or the Markdown source
+        if path is None:
             raise HTTPException(404, "הקובץ המקורי לא נמצא")
-        data, filename = path.read_bytes(), f"{doc_id}.md"
+        data, filename = path.read_bytes(), path.name
     if data is None:
         raise HTTPException(404, "הקובץ המקורי לא נשמר: הוא הועלה לפני שהאתר התחיל לשמור קבצים מקוריים. אפשר להעלות אותו שוב.")
     kind, mime = ORIGINAL_TYPES.get(_ext(filename), (None, "application/octet-stream"))
@@ -481,7 +470,27 @@ def document(doc_id: str):
              "fields", "processing"]
     ckeys = ["id", "section", "heading", "content", "token_count", "suspicious", "pii_count", "search_text"]
     return {**dict(zip(dkeys, doc[:-1])), "original": original_kind(doc[4], doc[5], doc[11]),
-            "chunks": [dict(zip(ckeys, c)) for c in chunks]}
+            "scanned": _scanned(doc[4], doc[5], doc[10]), "chunks": [dict(zip(ckeys, c)) for c in chunks]}
+
+
+@api.get("/documents/{doc_id}/word")
+def document_word(doc_id: str):
+    """A Word original as paragraphs (style + text), so the viewer can draw the page: browsers cannot show .docx."""
+    with db.pool().connection() as conn:
+        row = conn.execute("SELECT source, filename, original FROM documents WHERE id = %s", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "המסמך לא נמצא")
+    source, filename, data = row
+    if source == "seed":
+        path = seed_original(doc_id)
+        data, filename = (path.read_bytes(), path.name) if path else (None, filename)
+    if data is None or _ext(filename) != ".docx":
+        raise HTTPException(404, "למסמך הזה אין קובץ Word")
+    try:
+        paragraphs = docx_paragraphs(bytes(data))
+    except ParseError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"id": doc_id, "filename": filename, "paragraphs": paragraphs}
 
 
 @api.get("/documents/{doc_id}/text")
@@ -627,38 +636,6 @@ def _ingest_checked(filename: str, data: bytes, collection: str) -> dict:
     except Exception as e:  # model / embedding errors: report, do not leak internals
         logbook.event("upload.failed", type(e).__name__, details=logbook.exception_details(e))
         raise HTTPException(502, f"העיבוד נכשל: {type(e).__name__}") from e
-
-
-# --- Sample files: fictional documents that go through the same upload pipeline ---------
-SAMPLES_DIR = ROOT / "data" / "samples"
-SAMPLE_FOLDER = "קבצים לדוגמה"
-SAMPLES = {  # file name -> how the UI describes it
-    "lease_ramat_gan_he.md": {"title": "חוזה שכירות, רמת גן", "language": "he"},
-    "lease_austin_en.pdf": {"title": "Lease agreement, Austin", "language": "en"},
-    "sale_herzliya_he.docx": {"title": "חוזה מכר דירה, הרצליה", "language": "he"},
-    "maintenance_procedure_en.txt": {"title": "Maintenance procedure", "language": "en"},
-    "lease_renewal_scanned_he.pdf": {"title": "נספח חידוש שכירות, סרוק", "language": "he", "requires_ocr": True},
-}
-
-
-@api.get("/samples")
-def list_samples():
-    out = []
-    for name, meta in SAMPLES.items():
-        path = SAMPLES_DIR / name
-        if path.exists():
-            out.append({"name": name, "kind": path.suffix.lstrip(".").upper(), "size": path.stat().st_size, **meta})
-    return {"folder": SAMPLE_FOLDER, "files": out, "ocr": ocr_available()}
-
-
-@api.post("/samples/{name}", dependencies=[limits("ingest")])
-def ingest_sample(name: str, req: CollectionRequest):
-    if name not in SAMPLES:  # whitelist: never build a path from user input
-        raise HTTPException(404, "קובץ הדוגמה לא נמצא")
-    path = SAMPLES_DIR / name
-    if not path.exists():
-        raise HTTPException(404, "קובץ הדוגמה לא נמצא")
-    return _ingest_checked(name, path.read_bytes(), req.name.strip())
 
 
 app.include_router(public)

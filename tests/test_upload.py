@@ -282,56 +282,46 @@ def test_scope_is_enforced_even_if_model_asks_wider(uploaded):
     assert {d["doc_id"] for d in detail["documents"]} == {d["id"] for d in uploaded}
 
 
-# --- sample files (the "קבצים לדוגמה" button) ---------------------------------------
-def test_sample_files_parse_and_extract():
-    from pathlib import Path
+# --- the fictional test files in data/samples (one per format) ---------------------------
+TEST_FILES = {"lease_ramat_gan_he.md": "lease", "lease_austin_en.pdf": "lease",
+              "sale_herzliya_he.docx": "sale_contract", "maintenance_procedure_en.txt": "procedure"}
 
-    from app.main import SAMPLES, SAMPLES_DIR
+
+def test_sample_files_parse_and_extract():
+    from tests.conftest import SAMPLES_DIR
 
     types = {}
-    for name, meta in SAMPLES.items():
-        if meta.get("requires_ocr"):
-            continue  # needs Azure Document Intelligence: covered with a fake service in test_ocr.py
+    for name in TEST_FILES:
         data = (SAMPLES_DIR / name).read_bytes()
         parsed = extract_text(name, data)
         out = extract_fields(parsed.text, name, detect_language(parsed.text))
         types[name] = out["doc_type"]
         assert all(v["verified"] for v in out["fields"].values()), name
         assert "לדוגמה" in parsed.text or "SAMPLE DOCUMENT" in parsed.text, f"{name} must say it is fictional"
-    assert types == {
-        "lease_ramat_gan_he.md": "lease",
-        "lease_austin_en.pdf": "lease",
-        "sale_herzliya_he.docx": "sale_contract",
-        "maintenance_procedure_en.txt": "procedure",
-    }
-    assert {p.suffix for p in Path(SAMPLES_DIR).iterdir()} == {".md", ".pdf", ".docx", ".txt"}
+    assert types == TEST_FILES
 
 
-def test_sample_endpoint_rejects_unknown_names():
-    from fastapi import HTTPException
+def test_old_sample_endpoints_are_gone():
+    from app.main import app
 
-    from app.main import CollectionRequest, ingest_sample
-
-    for bad in ("../../.env", "app/config.py", "nope.txt"):
-        with pytest.raises(HTTPException) as e:
-            ingest_sample(bad, CollectionRequest(name="whatever"))
-        assert e.value.status_code == 404
+    paths = set(app.openapi()["paths"])
+    assert "/api/documents" in paths
+    assert not any(p.startswith(("/api/samples", "/api/tokens")) for p in paths)
 
 
 @requires_db
-def test_samples_flow_and_rag_question():
+def test_uploaded_files_answer_rag_questions():
     from app import db
     from app.agent import run_chat
-    from app.main import SAMPLES, CollectionRequest, ingest_sample, list_samples
+    from app.ingest import ingest_upload
+    from tests.conftest import SAMPLES_DIR
 
     folder = "pytest_samples"
     with db.pool().connection() as conn:
         conn.execute("DELETE FROM documents WHERE collection = %s", (folder,))
         conn.execute("INSERT INTO collections (name) VALUES (%s) ON CONFLICT DO NOTHING", (folder,))
     try:
-        assert [f["name"] for f in list_samples()["files"]] == list(SAMPLES)
-        ids = {name: ingest_sample(name, CollectionRequest(name=folder))["id"]
-               for name, meta in SAMPLES.items() if not meta.get("requires_ocr")}
+        ids = {name: ingest_upload(name, (SAMPLES_DIR / name).read_bytes(), folder)["id"] for name in TEST_FILES}
         # fields question about the English PDF, asked in Hebrew
         out = run_chat("כמה שכירות משלמים פה?", doc_id=ids["lease_austin_en.pdf"])
         assert out["found_in_sources"] and "1,950" in out["answer"]
@@ -516,7 +506,7 @@ def test_original_of_seed_and_missing_documents(api_client):
     from app import db
 
     seed = api_client.get("/api/documents?collection=demo").json()[0]
-    assert seed["original"] == "text"
+    assert seed["original"] in ("pdf", "word")
     r = api_client.get(f"/api/documents/{seed['id']}/original")
     assert r.status_code == 200 and len(r.content) > 100
     assert api_client.get("/api/documents/no-such-doc/original").status_code == 404

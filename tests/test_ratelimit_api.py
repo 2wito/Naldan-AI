@@ -57,10 +57,10 @@ def test_limits_are_per_user(client, monkeypatch):
     limited(light=(1, 60))
     a = {"X-MS-CLIENT-PRINCIPAL-ID": "user-a", "X-MS-CLIENT-PRINCIPAL-NAME": "a@example.test"}
     b = {"X-MS-CLIENT-PRINCIPAL-ID": "user-b", "X-MS-CLIENT-PRINCIPAL-NAME": "b@example.test"}
-    body = {"texts": ["שלום"]}
-    assert client.post("/api/tokens", json=body, headers=a).status_code == 200
-    assert client.post("/api/tokens", json=body, headers=a).status_code == 429
-    assert client.post("/api/tokens", json=body, headers=b).status_code == 200  # someone else is not affected
+    body = {"query": "שכר דירה", "modes": ["keyword"]}
+    assert client.post("/api/search", json=body, headers=a).status_code == 200
+    assert client.post("/api/search", json=body, headers=a).status_code == 429
+    assert client.post("/api/search", json=body, headers=b).status_code == 200  # someone else is not affected
 
 
 def test_global_limit_refuses_before_the_route(client):
@@ -87,6 +87,6 @@ def test_closed_mode_returns_503(client, monkeypatch):
     monkeypatch.setattr(ratelimit.logbook, "event", lambda *a, **kw: None)
     pols = ratelimit.default_policies("closed")
     ratelimit.use(ratelimit.Limiter(policies=pols, redis_backend=ratelimit.RedisBackend("", client=BrokenRedis())))
-    r = client.post("/api/tokens", json={"texts": ["x"]})
+    r = client.post("/api/search", json={"query": "x", "modes": ["keyword"]})
     assert r.status_code == 503 and r.headers["Retry-After"] == "5"
     assert client.get("/api/documents").status_code == 200  # the cheap global limit fails open

@@ -2,7 +2,7 @@
 
 Usage:
   python scripts/flood.py                          # 60 GETs to /api/documents, 20 at a time
-  python scripts/flood.py --path /api/tokens --method POST --n 40
+  python scripts/flood.py --path /api/search --method POST --n 40
   python scripts/flood.py --path /api/health --n 100 --spoof   # random X-Forwarded-For on every request
 
 Local addresses only (localhost, 127.0.0.1, ::1): this is a test tool, not a load generator for live sites.
@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 import httpx
 
 LOCAL = {"localhost", "127.0.0.1", "::1"}
-BODIES = {"/api/tokens": {"texts": ["שלום עולם"]}, "/api/search": {"query": "שכר דירה", "modes": ["keyword"]},
+BODIES = {"/api/search": {"query": "שכר דירה", "modes": ["keyword"]},
           "/api/chat": {"question": "מה זמן התגובה לקריאה דחופה?"}}
 
 

@@ -1,4 +1,4 @@
-"""Build the sample files for the "קבצים לדוגמה" button (data/samples/).
+"""Build the fictional test files in every supported format (data/samples/), used by the upload tests.
 
 All four are fictional: people, companies and addresses are invented, and every
 file says so. They cover the formats and languages the upload path supports:

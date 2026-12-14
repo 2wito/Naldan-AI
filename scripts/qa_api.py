@@ -129,15 +129,12 @@ r = post("/chat", json={"question": "'; DROP TABLE documents; --"})
 check("chat: sql-looking question handled", status(r, 200))
 check("documents table still there", status(c.get(API + "/documents"), 200) and len(c.get(API + "/documents").json()) >= 8)
 
-# ------------------------------------------------------------------ search / tokens / evals
+# ------------------------------------------------------------------ search / evals
 r = post("/search", json={"query": "כלב", "top_k": 3})
 j = r.json()
 check("search: all modes returned", status(r, 200) and len(j.get("results", j)) >= 1, r.text[:150])
 check("search: empty query 422", status(post("/search", json={"query": ""}), 422))
-r = post("/tokens", json={"texts": ["שלום עולם", "hello world"]})
-check("tokens: counts returned", status(r, 200) and len(r.json()) >= 1, r.text[:150])
-check("tokens: empty list 422", status(post("/tokens", json={"texts": []}), 422))
-check("tokens: 11 texts 422", status(post("/tokens", json={"texts": ["a"] * 11}), 422))
+check("tokens page removed", status(post("/tokens", json={"texts": ["x"]}), 404, 405))
 r = c.get(API + "/evals", params={"k": 5}) if status(c.get(API + "/evals", params={"k": 5}), 200) else post("/evals", json={"k": 5})
 check("evals run", status(r, 200), r.text[:150])
 
@@ -195,15 +192,23 @@ if doc_id:
     r = post("/chat", json={"question": "Are pets allowed here?", "collection": FOLDER})
     check("chat on folder (english q)", r.json().get("found_in_sources") is True, r.json().get("answer", "")[:150])
 
-# ------------------------------------------------------------------ samples
-s = c.get(API + "/samples").json()
-check("samples: 5 listed (one scanned)", len(s.get("files", [])) == 5
-      and sum(bool(f.get("requires_ocr")) for f in s["files"]) == 1)
-for bad in ("..%2F..%2F.env", "app.py", "nope.txt"):  # 405: an encoded slash never reaches the handler
-    check(f"samples: {bad} refused", status(post(f"/samples/{bad}", json={"name": FOLDER}), 404, 405))
-r = post(f"/samples/{s['files'][0]['name']}", json={"name": FOLDER})
-check("samples: ingest one into a folder", status(r, 200), r.text[:150])
-check("samples: into demo refused", status(post(f"/samples/{s['files'][0]['name']}", json={"name": "demo"}), 400))
+# ------------------------------------------------------------------ sample folder: PDF, Word and scanned originals
+demo = c.get(API + "/documents", params={"collection": "demo"}).json()
+kinds = {d["original"] for d in demo}
+check("samples: PDF and Word originals", kinds == {"pdf", "word"}, str(kinds))
+check("samples: at least 2 scanned", sum(d.get("scanned", False) for d in demo) >= 2)
+for d in demo:
+    r = c.get(f"{API}/documents/{d['id']}/original")
+    ok = status(r, 200) and r.headers.get("content-type", "").startswith(
+        "application/pdf" if d["original"] == "pdf" else "application/vnd.openxmlformats")
+    check(f"samples: original of {d['id']}", ok, r.headers.get("content-type", ""))
+word = next(d for d in demo if d["original"] == "word")
+r = c.get(f"{API}/documents/{word['id']}/word")
+check("samples: Word page preview", status(r, 200) and r.json()["paragraphs"][0]["text"] == word["title"], r.text[:120])
+check("samples: no Word preview for a PDF", status(c.get(f"{API}/documents/{demo[0]['id']}/word"), 404)
+      or demo[0]["original"] == "word")
+check("samples: old sample endpoint removed", status(c.get(API + "/samples"), 404, 405))
+r = upload("reader_check.txt", LEASE.replace(b"1,234", b"2,345"))  # a fresh upload for the reader checks below
 
 # ------------------------------------------------------------------ reading, renaming, link previews
 uid = r.json().get("id") if r.status_code == 200 else None

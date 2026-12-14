@@ -173,7 +173,7 @@ async function loadHeader() {
     $("#web-switch").classList.toggle("off", !w.enabled);
     webInfo = w;
     explainWeb();
-    $$('.chip[data-web]').forEach((c) => { c.hidden = !w.enabled; });
+    $$('.faq-q[data-web]').forEach((c) => { c.hidden = !w.enabled; });
     const wc = document.querySelector('[data-how="web_cell"]');
     if (wc) wc.textContent = w.enabled ? `פעיל: ${w.server}, כלי ${w.tool}`
       : w.paused ? `מוכן ומושבת כרגע: ${w.server}, כלי ${w.tool}` : "לא מוגדר כרגע (אין מפתח בשרת)";
@@ -270,7 +270,22 @@ $("#web").addEventListener("change", (e) => {
 $("#defenses").addEventListener("change", (e) => {
   $("#defenses-state").textContent = e.target.checked ? "פעילות" : "כבויות";
 });
-$$(".samples .chip").forEach((c) =>
+// Frequently asked questions: one button next to the composer opens a short, grouped list.
+const faq = $("#faq");
+function setFaq(open) {
+  faq.hidden = !open;
+  $("#faq-btn").setAttribute("aria-expanded", String(open));
+  if (open) $(".faq-q:not([hidden])", faq)?.focus();
+}
+// Delegated: the welcome message (with its own "frequently asked" link) is re-created on a new chat.
+document.addEventListener("click", (e) => {
+  const opener = e.target.closest("[data-faq-open]");
+  if (opener) { setFaq(faq.hidden); return; }
+  if (!faq.hidden && !e.target.closest("#faq")) setFaq(false);
+});
+$("#faq-close").addEventListener("click", () => { setFaq(false); $("#faq-btn").focus(); });
+faq.addEventListener("keydown", (e) => { if (e.key === "Escape") { setFaq(false); $("#faq-btn").focus(); } });
+$$(".faq-q").forEach((c) =>
   c.addEventListener("click", () => {
     if (busy) return;
     const web = $("#web");
@@ -278,7 +293,8 @@ $$(".samples .chip").forEach((c) =>
       web.checked = true;
       web.dispatchEvent(new Event("change"));
     }
-    $("#question").value = c.textContent;
+    $("#question").value = c.firstChild.textContent.trim();  // the question, without its grey hint
+    setFaq(false);
     ask();
   })
 );
@@ -442,7 +458,7 @@ $("#session-rename").addEventListener("click", () => {
 // Wide screens: a column next to the chat, open or closed as the user left it.
 // Narrow screens: a drawer over the page.
 const RAIL_KEY = "nadlan-history-open";
-const railNarrow = window.matchMedia("(max-width: 1280px)");
+const railNarrow = window.matchMedia("(max-width: 1499px)");  // below this the rail is a drawer
 let railSessions = [];
 
 function railOpen(open, remember = true) {
@@ -918,36 +934,6 @@ $("#search-form").addEventListener("submit", async (e) => {
   }
 });
 
-// ---------------------------------------------------------------- tokens
-$("#tok-niqqud").addEventListener("click", () => {
-  $("#tok-he").value = "דְּמֵי הַשְּׂכִירוּת הַחׇדְשִׁיִּים הֵם 7,800 ש\"ח וּצְמוּדִים לְמַדַּד הַמְּחִירִים לַצַּרְכָן.";
-  $("#tokens-form").requestSubmit();
-});
-$("#tokens-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    const res = await api("/tokens", { texts: [$("#tok-he").value, $("#tok-en").value] });
-    const [he, en] = res.items;
-    const ratio = en.count ? (he.count / en.count).toFixed(2) : "–";
-    const chips = (item, dir) =>
-      `<div class="tok-chips" dir="${dir}">${item.tokens.map((t) => `<span class="${t.includes("�") ? "broken" : ""}">${esc(t)}</span>`).join("")}</div>`;
-    const broken = he.tokens.filter((t) => t.includes("�")).length;
-    $("#tokens-out").innerHTML = `
-      <div class="tok-summary">
-        <div><b>${he.count}</b><span>טוקנים בעברית (${he.chars} תווים)</span></div>
-        <div><b>${en.count}</b><span>טוקנים באנגלית (${en.chars} תווים)</span></div>
-        <div><b>×${ratio}</b><span>יחס עברית / אנגלית</span></div>
-        <div><b>${fmt.usd(he.input_cost_usd * 1e6)}</b><span>עלות מיליון משפטים כאלה בעברית</span></div>
-        <div><b>${fmt.usd(en.input_cost_usd * 1e6)}</b><span>ובאנגלית</span></div>
-      </div>
-      <div class="tok-row"><h3>עברית</h3>${chips(he, "rtl")}</div>
-      <div class="tok-row"><h3>English</h3>${chips(en, "ltr")}</div>
-      <p class="note">טוקנייזר ${num(esc(res.encoding))}. כל צבע הוא טוקן אחד. אות עברית תופסת 2 בתים ב-UTF-8, ולכן טוקן יכול לחתוך אות באמצע. טוקן כזה מוצג עם � ומסומן במסגרת מקווקוות${broken ? ` (${broken} במשפט הזה)` : " (אין כאלה במשפט הזה)"}.</p>`;
-  } catch (err) {
-    $("#tokens-out").innerHTML = `<p class="miss">שגיאה: ${esc(err.message)}</p>`;
-  }
-});
-
 // ---------------------------------------------------------------- evals
 $("#evals-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1011,8 +997,9 @@ const folderName = (n) => (n === "demo" ? "מסמכי דוגמה" : n);
 
 let folders = [];
 let limits = {};
-let currentFolder = "demo";
+let currentFolder = null;  // null: the folder gallery is showing
 
+// Folders open in the middle of the page first; once one is picked, it moves to the side panel.
 async function loadFolders(select) {
   try {
     const res = await api("/collections");
@@ -1020,38 +1007,64 @@ async function loadFolders(select) {
     limits = res.limits;
     $("#ocr-state").textContent = limits.ocr ? "OCR פעיל: סריקות ותמונות נקראות אוטומטית." : "OCR לא מוגדר בסביבה הזו: סריקות ותמונות יידחו.";
   } catch (err) {
-    $("#folder-list").innerHTML = `<li class="miss">שגיאה: ${esc(err.message)}</li>`;
+    $("#folder-grid").innerHTML = `<li class="miss">שגיאה: ${esc(err.message)}</li>`;
     return;
   }
-  if (select) currentFolder = select;
-  if (!folders.some((f) => f.name === currentFolder)) currentFolder = "demo";
-  $("#folder-list").innerHTML = folders.map((f) => `<li><button type="button" data-name="${esc(f.name)}"
-      aria-current="${f.name === currentFolder}"><span>${esc(folderName(f.name))}</span>
-      <span class="count num">${f.documents}</span></button></li>`).join("");
-  $$("#folder-list button").forEach((b) => b.addEventListener("click", () => openFolder(b.dataset.name)));
+  $("#folder-grid").innerHTML = folders.map((f) => `<li><button type="button" class="folder-card${f.builtin ? " builtin" : ""}" data-name="${esc(f.name)}">
+      <span class="tile t-docs"><svg aria-hidden="true"><use href="#i-folder"/></svg></span>
+      <span class="fc-name">${esc(folderName(f.name))}</span>
+      <span class="fc-meta">${f.builtin ? "PDF, Word ומסמכים סרוקים. לקריאה בלבד." : f.documents ? "תיקייה שלכם" : "ריקה: העלו אליה קבצים"}</span>
+      <span class="fc-count"><b class="num">${f.documents}</b> מסמכים</span>
+    </button></li>`).join("");
+  $$("#folder-grid .folder-card").forEach((b) => b.addEventListener("click", () => openFolder(b.dataset.name)));
   fillScopeFolders();
-  await openFolder(currentFolder);
+  const target = select || currentFolder;
+  if (target && folders.some((f) => f.name === target)) await openFolder(target);
+  else showGallery();
 }
+
+function showGallery() {
+  currentFolder = null;
+  $("#folder-gallery").hidden = false;
+  $("#docs-layout").hidden = true;
+}
+$("#back-to-folders").addEventListener("click", () => { showGallery(); loadFolders(); });
 
 async function openFolder(name) {
   currentFolder = name;
-  $$("#folder-list button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.name === name)));
   const f = folders.find((x) => x.name === name);
   const writable = f && !f.builtin;
+  $("#folder-gallery").hidden = true;
+  $("#docs-layout").hidden = false;
+  $("#folder-title").textContent = folderName(name);
+  $("#folder-sub").textContent = f && f.builtin
+    ? `${f.documents} מסמכים בדויים. לחצו על מסמך כדי לראות את השדות, או פתחו את הקובץ המקורי.`
+    : `${f ? f.documents : 0} מסמכים`;
   $("#upload-box").hidden = !writable;
   $("#folder-tools").hidden = !writable;
   $("#rename-folder").hidden = true;
+  $("#rename-error").hidden = true;
   if (writable) {
     $("#upload-target").textContent = folderName(name);
     $("#upload-max").textContent = limits.max_upload_mb;
     $("#upload-quota").textContent = `הועלו ${limits.uploaded_docs} מתוך ${limits.max_uploaded_docs} קבצים אפשריים באתר.`;
   }
   $("#doc-view").innerHTML = writable && !f.documents
-    ? `<div class="folder-empty"><h3>${esc(name)}</h3><p>התיקייה ריקה. העלו חוזים מהטופס שמימין, וה-AI יקרא אותם, יחלץ שדות ויתייג אותם.</p>
-       <button type="button" class="link danger" id="delete-folder">מחיקת התיקייה</button></div>`
+    ? `<div class="folder-empty"><h3>${esc(name)}</h3><p>התיקייה ריקה. העלו חוזים מהטופס שבצד, וה-AI יקרא אותם, יחלץ שדות ויתייג אותם.</p></div>`
     : `<p class="empty">בחרו מסמך מהרשימה.</p>`;
-  $("#delete-folder")?.addEventListener("click", () => deleteFolder(name));
   await loadDocs(name);
+  // Wide screens: show the first document right away, so the page is not half empty.
+  const first = $("#docs-list .doc-pick");
+  if (first && matchMedia("(min-width: 1024px)").matches) showDoc(first.dataset.id);
+}
+
+function originalLabel(d) {
+  return d.scanned ? "הסריקה המקורית" : ORIGINAL_LABEL[d.original] || "הקובץ המקורי";
+}
+function kindTag(d) {
+  if (d.scanned) return `<span class="kind kind-scan">סרוק</span>`;
+  return { pdf: `<span class="kind kind-pdf">PDF</span>`, word: `<span class="kind kind-word">Word</span>`,
+    image: `<span class="kind kind-scan">תמונה</span>`, text: `<span class="kind">טקסט</span>` }[d.original] || "";
 }
 
 async function loadDocs(collection) {
@@ -1059,7 +1072,7 @@ async function loadDocs(collection) {
     const docs = await api(`/documents?collection=${encodeURIComponent(collection)}`);
     listDocs = Object.fromEntries(docs.map((d) => [d.id, d]));
     $("#docs-list").innerHTML = docs.map((d) => `<li><button type="button" class="doc-pick" data-id="${esc(d.id)}">
-      <span class="t">${esc(d.title)}</span>
+      <span class="t">${kindTag(d)}${esc(d.title)}</span>
       <span class="m"><span>${esc(DOC_TYPES[d.doc_type] || d.doc_type)}</span>${d.language ? `<span>${esc(LANGS[d.language] || d.language)}</span>` : ""}
         <span>${d.chunks} קטעים</span>
         ${d.suspicious_chunks ? `<span class="tag danger">${d.suspicious_chunks} חשוד</span>` : ""}
@@ -1067,7 +1080,7 @@ async function loadDocs(collection) {
       ${(d.tags || []).length ? `<span class="m tags">${d.tags.slice(0, 4).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</span>` : ""}
       </button>
       <span class="doc-quick">
-        <button type="button" data-view="original" data-id="${esc(d.id)}" ${d.original ? "" : 'disabled title="הקובץ המקורי לא נשמר (הועלה לפני שהאתר שמר מקורות)"'}>${ORIGINAL_LABEL[d.original] || "מקור"}</button>
+        <button type="button" data-view="original" data-id="${esc(d.id)}" ${d.original ? "" : 'disabled title="הקובץ המקורי לא נשמר (הועלה לפני שהאתר שמר מקורות)"'}>${originalLabel(d)}</button>
         <button type="button" data-view="text" data-id="${esc(d.id)}">הטקסט שה-AI קרא</button>
       </span></li>`).join("") || `<li class="empty-li">אין עדיין מסמכים בתיקייה.</li>`;
     $$("#docs-list .doc-pick").forEach((b) => b.addEventListener("click", () => showDoc(b.dataset.id)));
@@ -1102,21 +1115,21 @@ $("#rename-folder-btn").addEventListener("click", () => {
 $("#rename-cancel").addEventListener("click", () => {
   $("#rename-folder").hidden = true;
   $("#folder-tools").hidden = false;
-  $("#folder-error").hidden = true;
+  $("#rename-error").hidden = true;
 });
 $("#rename-folder").addEventListener("submit", async (e) => {
   e.preventDefault();
   const name = $("#rename-folder-name").value.trim();
   if (!name) return;
-  $("#folder-error").hidden = true;
+  $("#rename-error").hidden = true;
   try {
     const res = await apiJson("PATCH", `/collections/${encodeURIComponent(currentFolder)}`, { name });
     Object.keys(docCache).forEach((k) => delete docCache[k]);  // cached documents carry the old folder name
     toast(`שם התיקייה שונה ל"${res.name}"`);
     await loadFolders(res.name);
   } catch (err) {
-    $("#folder-error").textContent = err.message;
-    $("#folder-error").hidden = false;
+    $("#rename-error").textContent = err.message;
+    $("#rename-error").hidden = false;
   }
 });
 
@@ -1124,7 +1137,9 @@ async function deleteFolder(name) {
   if (!confirm(`למחוק את התיקייה "${name}" ואת כל הקבצים שבה? אי אפשר לבטל את זה.`)) return;
   try {
     await apiSend("DELETE", `/collections/${encodeURIComponent(name)}`);
-    await loadFolders("demo");
+    toast(`התיקייה "${name}" נמחקה`);
+    currentFolder = null;
+    await loadFolders();
   } catch (err) { toast(err.message, "error"); }
 }
 
@@ -1138,31 +1153,26 @@ dz.addEventListener("drop", (e) => uploadFiles([...e.dataTransfer.files]));
 let uploading = false;
 function uploadFiles(files) {
   const max = (limits.max_upload_mb || 5) * 1024 * 1024;
-  return runUploads(currentFolder, files.map((file) => ({
+  const folder = currentFolder;
+  return runUploads(folder, files.map((file) => ({
     label: file.name,
     tooBig: file.size > max,
     send: () => {
       const form = new FormData();
       form.append("file", file);
-      form.append("collection", currentFolder);
+      form.append("collection", folder);
       return apiSend("POST", "/upload", form);
     },
   })));
 }
 
-// One item at a time, so each gets its own status line and errors stay separate.
 async function runUploads(folder, items) {
   if (!items.length || uploading) return;
   uploading = true;
-  $("#samples-btn").disabled = true;
   for (const item of items) {
     const li = document.createElement("li");
     li.innerHTML = `<b>${esc(item.label)}</b><span class="st">קורא, מחלץ שדות ושומר במאגר…</span>`;
     $("#upload-status").prepend(li);
-    if (item.skip || item.skipReason) {
-      $(".st", li).textContent = item.skip ? "כבר נמצא בתיקייה" : item.skipReason;
-      continue;
-    }
     if (item.tooBig) {
       li.classList.add("err");
       $(".st", li).textContent = `גדול מ-${limits.max_upload_mb}MB`;
@@ -1181,34 +1191,8 @@ async function runUploads(folder, items) {
     }
   }
   uploading = false;
-  $("#samples-btn").disabled = false;
   await loadFolders(folder);
 }
-
-// Sample files: create the folder if needed, then process the files on the server one by one.
-$("#samples-btn").addEventListener("click", async () => {
-  if (uploading) return;
-  $("#folder-error").hidden = true;
-  let info;
-  try {
-    info = await api("/samples");
-    if (!folders.some((f) => f.name === info.folder)) await api("/collections", { name: info.folder });
-    await loadFolders(info.folder);
-  } catch (err) {
-    $("#folder-error").textContent = err.message;
-    $("#folder-error").hidden = false;
-    return;
-  }
-  const have = new Set((await api(`/documents?collection=${encodeURIComponent(info.folder)}`)).map((d) => d.filename));
-  await runUploads(info.folder, info.files.map((f) => ({
-    label: `${f.title} (${f.kind})`,
-    skip: have.has(f.name),
-    skipReason: f.requires_ocr && !info.ocr ? "דורש OCR (Azure Document Intelligence), לא מוגדר בסביבה הזו" : null,
-    send: () => api(`/samples/${encodeURIComponent(f.name)}`, { name: info.folder }),
-  })));
-  const first = $("#docs-list .doc-pick");
-  if (first) showDoc(first.dataset.id);
-});
 
 function fieldValue(key, v, currency) {
   if (key === "pets_allowed") return v ? "מותר" : "אסור";
@@ -1250,11 +1234,12 @@ async function showDoc(id) {
       ${(doc.tags || []).length ? `<p class="tags">${doc.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</p>` : ""}
       <div class="doc-actions">
         <button type="button" class="primary" id="ask-doc">שאלו על המסמך הזה</button>
-        <button type="button" class="secondary-pill" id="view-original" ${doc.original ? "" : 'disabled title="הקובץ המקורי לא נשמר: הועלה לפני שהאתר התחיל לשמור מקורות"'}><svg aria-hidden="true"><use href="#i-doc"/></svg>${ORIGINAL_LABEL[doc.original] || "הקובץ המקורי"}</button>
+        <button type="button" class="secondary-pill" id="view-original" ${doc.original ? "" : 'disabled title="הקובץ המקורי לא נשמר: הועלה לפני שהאתר התחיל לשמור מקורות"'}><svg aria-hidden="true"><use href="#i-doc"/></svg>${originalLabel(doc)}</button>
         <button type="button" class="secondary-pill" id="read-doc"><svg aria-hidden="true"><use href="#i-doc"/></svg>הטקסט שה-AI קרא</button>
         ${upload ? '<button type="button" class="link danger" id="delete-doc">מחיקת המסמך</button>' : ""}
       </div>
     </header>
+    ${doc.source === "seed" ? `<p class="doc-note">מסמך דוגמה מובנה. ${doc.scanned ? "הקובץ המקורי הוא סריקה, " : ""}הטקסט שה-AI קרא נטען מקובץ המקור של הדוגמה${doc.scanned ? " ולא מ-OCR" : ""}, כדי שה-Evals יישארו יציבים. קובץ שאתם מעלים נקרא מהקובץ עצמו${doc.scanned ? ", וסריקה עוברת OCR" : ""}.</p>` : ""}
     ${doc.summary ? `<p class="doc-summary">${esc(doc.summary)}</p>` : ""}
     ${rows ? `<h4>השדות שה-AI חילץ</h4>
       <div class="table-scroll"><table class="grid fields-table"><thead><tr><th>שדה</th><th>ערך</th><th>ציטוט מהמסמך</th><th>אימות</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -1301,9 +1286,9 @@ function readerHtml(text) {
 let readerDoc = null;
 let readerOf = null;
 let listDocs = {};
-const ORIGINAL_LABEL = { pdf: "ה-PDF המקורי", image: "התמונה המקורית", word: "קובץ ה-Word", text: "הקובץ המקורי" };
+const ORIGINAL_LABEL = { pdf: "ה-PDF המקורי", image: "התמונה המקורית", word: "קובץ ה-Word המקורי", text: "הקובץ המקורי" };
 const READER_EXPLAIN = {
-  original: "הקובץ בדיוק כפי שהועלה, לפני שה-AI נגע בו.",
+  original: "הקובץ כמו שהוא, לפני שה-AI נגע בו.",
   text: "הטקסט שהמערכת חילצה מהקובץ (ובקובץ סרוק: מה שה-OCR קרא). ממנו נבנו הקטעים והוקטורים, ועליו הסוכן עונה.",
 };
 
@@ -1316,7 +1301,9 @@ function setReaderView(view) {
   $("#reader-original").hidden = view !== "original";
   $("#reader-body").hidden = view !== "text";
   $("#reader-download").hidden = view !== "text";
-  $("#reader-explain").textContent = READER_EXPLAIN[view];
+  $("#reader-explain").textContent = view === "text" && readerOf.source === "seed"
+    ? "במסמכי הדוגמה הטקסט נטען מקובץ המקור של הדוגמה, כדי שה-Evals יישארו יציבים. ממנו נבנו הקטעים והוקטורים, ועליו הסוכן עונה."
+    : READER_EXPLAIN[view];
   if (view === "original") showOriginal();
 }
 
@@ -1328,10 +1315,29 @@ function showOriginal() {
   const kind = readerOf.original;
   const title = esc(readerOf.title);
   const viewer = kind === "image" ? `<div class="orig-image"><img src="${url}" alt="${title}"></div>`
-    : kind === "word" ? `<div class="orig-empty"><p>דפדפנים לא מציגים קבצי Word. אפשר להוריד את הקובץ המקורי ולפתוח אותו ב-Word, או לעבור ל"הטקסט שה-AI קרא".</p></div>`
+    : kind === "word" ? `<div class="word-stage"><div class="word-page" id="word-page"><p class="muted">טוען את קובץ ה-Word…</p></div></div>`
     : `<iframe class="orig-frame" src="${url}" title="${title}"></iframe>`;
+  const open = kind === "word" ? "" : `<a href="${url}" target="_blank" rel="noopener">פתיחה בלשונית חדשה</a>`;
+  const note = kind === "word" ? `<span>תצוגה מקדימה של קובץ ה-Word. הקובץ עצמו נפתח ב-Word.</span>` : readerOf.scanned ? `<span>זו תמונה של דף, בלי שכבת טקסט.${readerOf.source === "seed" ? " סריקה שמעלים נקראת דרך OCR." : " ה-AI קרא אותה דרך OCR."}</span>` : "";
   box.innerHTML = `${viewer}
-    <p class="orig-links"><a href="${url}" target="_blank" rel="noopener">פתיחה בלשונית חדשה</a><a href="${url}?download=true">הורדת הקובץ המקורי</a></p>`;
+    <p class="orig-links">${note}${open}<a href="${url}?download=true">הורדת הקובץ המקורי</a></p>`;
+  if (kind === "word") renderWord(readerOf.id);
+}
+
+async function renderWord(id) {
+  const page = $("#word-page");
+  try {
+    const res = await api(`/documents/${encodeURIComponent(id)}/word`);
+    if (readerOf.id !== id) return;
+    // Sizes and colors were validated on the server (numbers and 6-digit hex only).
+    page.innerHTML = res.paragraphs.map((p) => {
+      const style = [`font-size:${p.size}pt`, p.bold ? "font-weight:700" : "", p.center ? "text-align:center" : "",
+        p.color ? `color:#${p.color}` : "", p.fill ? `background:#${p.fill};padding:4pt 8pt` : ""].filter(Boolean).join(";");
+      return p.text.trim() ? `<p style="${style}" dir="auto">${esc(p.text)}</p>` : `<p class="blank"></p>`;
+    }).join("");
+  } catch (err) {
+    page.innerHTML = `<p class="miss">שגיאה: ${esc(err.message)}</p>`;
+  }
 }
 
 $$("#reader-views button").forEach((b) => b.addEventListener("click", () => setReaderView(b.dataset.view)));

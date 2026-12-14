@@ -8,6 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import settings  # noqa: E402
 
+# Fictional files in every supported format, used as upload input by the tests.
+SAMPLES_DIR = Path(__file__).resolve().parent.parent / "data" / "samples"
+
 
 def _db_up() -> bool:
     try:

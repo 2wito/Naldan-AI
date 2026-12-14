@@ -39,7 +39,7 @@ flowchart LR
 | pgvector + HNSW | ציון vector מגיע מ-`embedding <=> q` עם אינדקס HNSW | `db.py`, `retrieval.py` |
 | Hybrid search + RRF | טבלת הקטעים: ציון ודירוג לכל שיטה + עמודת RRF; טאב השוואת חיפוש | `retrieval.py` |
 | עברית | ניתוח שאילתה: נרמול ווריאנטים (בדירה → דירה); keyword מול keyword_raw | `hebrew.py` |
-| טוקנים | כרטיסי טוקנים לכל בקשה; טאב טוקנים (עברית מול אנגלית, ניקוד, �) | `tokens.py` |
+| טוקנים | ספירת טוקנים ועלות לכל בקשה, ב-Under the Hood | `tokens.py` |
 | Temperature | slider, ומוצג ב-trace | `agent.py` |
 | Tool calling + Agent | ציר זמן צעדי הסוכן: קריאות לכלים, ארגומנטים, טוקנים לכל צעד | `agent.py` |
 | SQL בטוח | צעד `query_deals`: ה-SQL הפרמטרי והפרמטרים, בתוך `READ ONLY` | `agent.py` |
@@ -217,7 +217,9 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 
 בצ'אט בוחרים "שואלים על" תיקייה או מסמך. השרת אוכף את הטווח גם על החיפוש וגם על `get_document_fields`, כך שהמודל לא יכול לבקש מסמכים מחוץ לו. עם סינון, החיפוש הווקטורי סורק את השורות המסוננות במקום אינדקס HNSW: עם HNSW הסינון קורה אחרי השליפה, ובתיקייה קטנה הוא היה מחזיר כמעט כלום.
 
-**קבצים לדוגמה:** הכפתור "טעינת קבצים לדוגמה" בטאב מסמכים מעלה 5 מסמכים בדויים לתיקייה "קבצים לדוגמה": חוזה שכירות בעברית (MD), חוזה שכירות באנגלית (PDF), חוזה מכר בעברית (DOCX), נוהל תחזוקה באנגלית (TXT), ונספח חידוש שכירות **סרוק** בעברית (PDF של תמונה בלבד, בלי שכבת טקסט). את הסרוק מדלגים כשאין OCR. הם עוברים בדיוק את אותו תהליך כמו קובץ שמעלים, כך שאפשר להדגים את כל הזרימה בלי מסמכים אמיתיים. הקבצים נמצאים ב-`data/samples/` ונבנים מחדש עם `python scripts/make_samples.py`.
+**מסמכי הדוגמה כקבצים אמיתיים:** לכל אחד מ-8 מסמכי הדוגמה יש קובץ מקורי שאפשר לפתוח באתר: 3 PDF עם שכבת טקסט, 3 קובצי Word ו-2 סריקות (PDF של תמונה בלבד, נטוי ורועש כמו צילום). הקבצים נמצאים ב-`data/docs/originals/` ונבנים מקובצי ה-Markdown עם `python scripts/make_seed_originals.py` (Chrome או Edge במצב headless, ו-Pillow לסריקות). הטקסט שה-AI קורא ממשיך להגיע מקובצי ה-Markdown, כך שה-Evals לא משתנים; האתר מציין את זה ליד כל מסמך דוגמה. Word מוצג כדף בתוך האתר (`/api/documents/{id}/word` מחזיר את הפסקאות עם גודל, הדגשה וצבע מאומתים), כי דפדפנים לא פותחים DOCX.
+
+**ניקוי חד-פעמי:** `CONTENT_VERSION` ב-`app/ingest.py`. כשהוא משתנה, ההפעלה הבאה של השרת מוחקת את כל הקבצים שהועלו ואת כל התיקיות חוץ ממסמכי הדוגמה, פעם אחת. `data/samples/` נשאר כקבצי בדיקה בכל פורמט.
 
 **מגבלות באתר הפתוח:** עד 5MB לקובץ, עד 30 קבצים שהועלו בסך הכול, עד 20 תיקיות. "מסמכי דוגמה" לקריאה בלבד, וה-Evals רצים רק עליה. קבצים שהועלו נשמרים במלואם ב-DB, אז אל תעלו מסמכים עם פרטים אישיים אמיתיים כל עוד האתר פתוח בלי התחברות.
 
@@ -292,8 +294,8 @@ app/        main.py, config.py, llm.py, mock_agent.py, hebrew.py, chunking.py, d
             parsing.py (קריאת קבצים), ocr.py (OCR לסריקות), extraction.py (חילוץ שדות),
             ratelimit.py + lua/ (הגבלת קצב: sliding window בזיכרון או ב-Redis)
 static/     index.html, app.js, style.css
-data/       docs/*.md, deals.csv, golden_set.json, samples/ (קבצים לדוגמה להעלאה)
-scripts/    generate_deals.py, make_samples.py, qa_api.py (בדיקות API), flood.py (הצפה מקומית לבדיקת 429)
+data/       docs/*.md + docs/originals/ (PDF, Word, סריקות), deals.csv, golden_set.json, samples/ (קבצי בדיקה)
+scripts/    generate_deals.py, make_seed_originals.py, make_samples.py, qa_api.py (בדיקות API), flood.py (הצפה מקומית לבדיקת 429)
 tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB), upload (DB), ocr (שירות מדומה), ratelimit (Redis אמיתי)
 deploy/     azure-deploy.ps1, setup-github-deploy.ps1, setup-ocr.ps1
 ```

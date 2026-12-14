@@ -9,7 +9,7 @@ import pytest
 from app import ocr
 from app.config import settings
 from app.extraction import extract_fields
-from app.main import SAMPLES_DIR
+from tests.conftest import SAMPLES_DIR
 from app.parsing import ParseError, extract_text
 from tests.conftest import requires_db
 
@@ -123,14 +123,14 @@ def test_parse_result_counts_confidence():
 def test_scanned_sample_full_ingest_and_question(fake_ocr):
     from app import db
     from app.agent import run_chat
-    from app.main import CollectionRequest, ingest_sample
+    from app.ingest import ingest_upload
 
     folder = "pytest_ocr"
     with db.pool().connection() as conn:
         conn.execute("DELETE FROM documents WHERE collection = %s", (folder,))
         conn.execute("INSERT INTO collections (name) VALUES (%s) ON CONFLICT DO NOTHING", (folder,))
     try:
-        res = ingest_sample(SCANNED, CollectionRequest(name=folder))
+        res = ingest_upload(SCANNED, (SAMPLES_DIR / SCANNED).read_bytes(), folder)
         steps = {s["step"]: s for s in res["processing"]["steps"]}
         assert steps["ocr"]["pages"] == 1 and steps["ocr"]["low_confidence_words"] == 2
         assert steps["parse"]["kind"] == "pdf-ocr"

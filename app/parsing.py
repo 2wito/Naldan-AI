@@ -127,6 +127,53 @@ def _parse_docx(data: bytes) -> ParsedFile:
     return ParsedFile(_clean("\n".join(paragraphs)), "docx", None, ["DOCX: טקסט מתוך הפסקאות"])
 
 
+HEX_RE = re.compile(r"^[0-9A-Fa-f]{6}$")
+MAX_PREVIEW_PARAGRAPHS = 400
+
+
+def docx_paragraphs(data: bytes) -> list[dict]:
+    """The paragraphs of a DOCX with the little formatting a page preview needs: size in points,
+    bold, centered, text color and background. Values are validated, so they are safe to put in CSS."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = z.read("word/document.xml")
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise ParseError("זה לא קובץ DOCX תקין.") from e
+    root = ElementTree.fromstring(xml)
+    out = []
+    for p in root.iter(f"{W_NS}p"):
+        text = "".join(n.text or "" if n.tag == f"{W_NS}t" else "\t" if n.tag == f"{W_NS}tab" else ""
+                       for n in p.iter())
+        ppr = p.find(f"{W_NS}pPr")
+        style = ppr.find(f"{W_NS}pStyle") if ppr is not None else None
+        style = (style.get(f"{W_NS}val") or "") if style is not None else ""
+        jc = ppr.find(f"{W_NS}jc") if ppr is not None else None
+        shd = ppr.find(f"{W_NS}shd") if ppr is not None else None
+        sz = p.find(f".//{W_NS}rPr/{W_NS}sz")
+        color = p.find(f".//{W_NS}rPr/{W_NS}color")
+        try:
+            size = int(sz.get(f"{W_NS}val")) / 2 if sz is not None else 12
+        except (TypeError, ValueError):
+            size = 12
+        if style.lower().startswith("title"):
+            size = max(size, 20)
+        elif style.lower().startswith("heading"):
+            size = max(size, 15)
+        fill = shd.get(f"{W_NS}fill") if shd is not None else None
+        fg = color.get(f"{W_NS}val") if color is not None else None
+        out.append({
+            "text": text,
+            "size": min(max(size, 8), 36),
+            "bold": p.find(f".//{W_NS}b") is not None or style.lower().startswith(("title", "heading")),
+            "center": jc is not None and jc.get(f"{W_NS}val") == "center",
+            "color": fg if fg and HEX_RE.match(fg) else None,
+            "fill": fill if fill and HEX_RE.match(fill) else None,
+        })
+        if len(out) >= MAX_PREVIEW_PARAGRAPHS:
+            break
+    return out
+
+
 def _parse_text(data: bytes) -> ParsedFile:
     for enc in ("utf-8-sig", "cp1255", "latin-1"):  # cp1255 = old Windows Hebrew
         try:
