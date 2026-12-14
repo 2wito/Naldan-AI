@@ -121,6 +121,18 @@ def send(to: str, subject: str, text: str, html_body: str) -> str:
     return str(result.get("id", ""))
 
 
+def _comparison_html(comp: dict | None) -> str:
+    if not comp:
+        return ""
+    e = html.escape
+    cell = "padding:6px 8px;border-bottom:1px solid #e5e5ea;text-align:right;vertical-align:top"
+    head = "".join(f"<th style='{cell};background:#ffffff'>{e(c['label'])}</th>" for c in comp["columns"])
+    rows = "".join(f"<tr><th style='{cell};color:#6e6e73;font-weight:600'>{e(r['topic'])}</th>"
+                   + "".join(f"<td style='{cell}'>{e(v)}</td>" for v in r["values"]) + "</tr>" for r in comp["rows"])
+    return (f"<table dir='rtl' style='margin-top:8px;border-collapse:collapse;width:100%;font-size:13px'>"
+            f"<thead><tr><th style='{cell};background:#ffffff'></th>{head}</tr></thead><tbody>{rows}</tbody></table>")
+
+
 def render_html(s: dict) -> str:
     """An RTL e-mail: title, time, summary points, then every question with its answer and sources."""
     e = html.escape
@@ -128,7 +140,8 @@ def render_html(s: dict) -> str:
     turns = "".join(
         f"""<div style="margin:0 0 16px;padding:12px 14px;background:#f5f5f7;border-radius:12px">
 <div style="font-weight:600;color:#1d1d1f">{i}. {e(t['question'])}</div>
-<div style="margin-top:6px;color:#1d1d1f;line-height:1.6">{e(t['answer'])}</div>
+<div style="margin-top:6px;color:#1d1d1f;line-height:1.6;white-space:pre-line">{e(t['answer'])}</div>
+{_comparison_html(t.get('comparison'))}
 {f"<div style='margin-top:6px;font-size:12px;color:#6e6e73'>מקורות: {e('; '.join(t['sources']))}</div>" if t['sources'] else ''}
 </div>""" for i, t in enumerate(s["turns"], 1))
     return f"""<!DOCTYPE html><html lang="he" dir="rtl"><body style="margin:0;background:#ffffff">

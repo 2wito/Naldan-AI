@@ -1515,3 +1515,26 @@ dialog.mail-dialog { width: min(680px, 94vw); height: auto; max-height: 90dvh; }
 .try-q { border: 1px solid var(--line); background: var(--surface); color: var(--primary); border-radius: 999px; padding: 5px 12px; margin-inline-end: 6px; cursor: pointer; font: 500 14px/1.3 inherit; }
 .try-q:hover { background: var(--primary-soft); }
 #evals-form { margin-top: 22px; }
+
+/* ---------------------------------------------------------------- comparison table inside an answer */
+.msg .answer-text { white-space: pre-line; }
+.msg.bot.has-table { max-width: 100%; width: 100%; }
+.compare-table-wrap { margin-top: 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--sep); }
+.compare-table { width: 100%; font-size: 14px; border-collapse: collapse; }
+.compare-table th, .compare-table td { padding: 9px 12px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--sep); line-height: 1.45; }
+.compare-table thead th { font-weight: 700; color: var(--ink); background: var(--fill-2); min-width: 150px; }
+.compare-table tbody th { font-weight: 600; color: var(--muted); white-space: nowrap; width: 1%; }
+.compare-table tbody tr:last-child th, .compare-table tbody tr:last-child td { border-bottom: 0; }
+.compare-table td.missing { color: var(--faint); font-style: italic; }
+
+/* Narrow chat column (laptop with Under the Hood open, or a phone): one small card per topic. */
+.compare-table-wrap { container: cmp / inline-size; }
+@container cmp (max-width: 520px) {
+  .compare-table thead { display: none; }
+  .compare-table, .compare-table tbody, .compare-table tr, .compare-table th, .compare-table td { display: block; width: auto; }
+  .compare-table tr { padding: 8px 12px; border-bottom: 1px solid var(--sep); }
+  .compare-table tbody tr:last-child { border-bottom: 0; }
+  .compare-table th, .compare-table td { padding: 3px 0; border: 0; }
+  .compare-table tbody th { color: var(--ink); font-weight: 700; white-space: normal; }
+  .compare-table td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); font-style: normal; }
+}

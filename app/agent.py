@@ -156,8 +156,34 @@ ANSWER_FORMAT = {
                 },
                 "found_in_sources": {"type": "boolean"},
                 "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+                "comparison": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "columns": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {"doc_id": {"type": "string"}, "label": {"type": "string"}},
+                                "required": ["doc_id", "label"],
+                                "additionalProperties": False,
+                            },
+                        },
+                        "rows": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {"topic": {"type": "string"},
+                                               "values": {"type": "array", "items": {"type": "string"}}},
+                                "required": ["topic", "values"],
+                                "additionalProperties": False,
+                            },
+                        },
+                    },
+                    "required": ["columns", "rows"],
+                    "additionalProperties": False,
+                },
             },
-            "required": ["answer", "citations", "found_in_sources", "confidence"],
+            "required": ["answer", "citations", "found_in_sources", "confidence", "comparison"],
             "additionalProperties": False,
         },
     },
@@ -434,10 +460,17 @@ def _is_english(text: str) -> bool:
     return en > he
 
 
-COMPARE_RULES = ("כשהמשתמש מבקש להשוות (\"תשווה\", \"מה ההבדל\", \"compare\"): חפש את אותם נתונים בכל אחד מהמסמכים, "
-                 "וענה בשורה לכל נושא, עם הערך בכל מסמך זה לצד זה. בחוזה שכירות או מכר: עיר וכתובת, מחיר או שכר דירה, "
-                 "שטח במ\"ר, חדרים, פיקדון או ערבות, תקופה ותאריכים, הצמדה למדד, ותנאים מיוחדים (חיות מחמד, אופציה, קנסות). "
-                 "כשנתון לא מופיע במסמך כתוב \"לא מצוין\", אל תשלים. צטט מכל מסמך בנפרד, וסיים בשורה אחת על ההבדל העיקרי.")
+COMPARE_RULES = ("כשהמשתמש מבקש להשוות (\"תשווה\", \"מה ההבדל\", \"compare\"): חפש את אותם נתונים בכל אחד מהמסמכים "
+                 "ומלא את השדה comparison: עמודה לכל מסמך (doc_id, ו-label קצר וברור כמו העיר והרחוב, \"נתניה, בן גוריון 210\"), "
+                 "ושורה לכל נושא, עם ערך לכל עמודה באותו סדר. ערך קצר: מספר ויחידה, תאריך, או כמה מילים. "
+                 "בחוזה שכירות או מכר: עיר וכתובת, מחיר או שכר דירה, שטח במ\"ר, חדרים, פיקדון או ערבות, תקופה ותאריכים, "
+                 "הצמדה למדד, ותנאים מיוחדים. נתון שלא מופיע במסמך: \"לא מצוין\", אל תשלים. "
+                 "ב-answer כתוב רק משפט או שניים על ההבדל העיקרי, בלי לחזור על הטבלה. "
+                 "צטט מכל מסמך את הקטעים או השדות שעליהם הטבלה מבוססת. בשאלה שאינה השוואה, comparison הוא null.")
+
+
+NO_IDS_RULE = ("\nבטקסט של answer אל תכתוב doc_id או מספרי סעיפים: הם רק בשדה citations, והאתר מציג אותם כמקורות. "
+               "כשיש כמה פריטים, כתוב כל אחד בשורה משלו.")
 
 
 def _scope_note(collection: str | None, doc_id: str | None, doc_ids: list[str] | None = None) -> str | None:
@@ -521,7 +554,7 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
     else:
         question_sent = question
 
-    system = SYSTEM_PROMPT_FULL if defenses else SYSTEM_PROMPT_BASIC
+    system = (SYSTEM_PROMPT_FULL if defenses else SYSTEM_PROMPT_BASIC) + NO_IDS_RULE
     if web:
         system += WEB_RULES
     offered = TOOLS + [WEB_TOOL] if web else TOOLS
@@ -632,12 +665,18 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
 
     answer = _parse_answer(final, ctx["english"])
     _check_citations(answer, ctx, trace)
+    _check_comparison(answer, ctx)
     if defenses:
         answer["answer"], counts = mask_pii(answer["answer"])
         for c in answer["citations"]:
             c["quote"], more = mask_pii(c["quote"])
             _add_pii(counts, more)
+        for r in (answer["comparison"] or {}).get("rows", []):
+            for i, v in enumerate(r["values"]):
+                r["values"][i], more = mask_pii(v)
+                _add_pii(counts, more)
         trace["security"]["output_pii_masked"] = counts
+    answer["doc_titles"] = _doc_titles(answer)
 
     trace["messages"] = messages
     trace["totals"] = _totals(tok, lat, t_start, estimated)
@@ -652,9 +691,42 @@ def _parse_answer(raw: str | None, english: bool = False) -> dict:
             "citations": list(data.get("citations", [])),
             "found_in_sources": bool(data.get("found_in_sources")),
             "confidence": data.get("confidence", "low"),
+            "comparison": data.get("comparison") if isinstance(data.get("comparison"), dict) else None,
         }
     except (ValueError, KeyError, TypeError):
-        return {"answer": NOT_FOUND_EN if english else NOT_FOUND, "citations": [], "found_in_sources": False, "confidence": "low"}
+        return {"answer": NOT_FOUND_EN if english else NOT_FOUND, "citations": [], "found_in_sources": False,
+                "confidence": "low", "comparison": None}
+
+
+def _check_comparison(answer: dict, ctx: dict) -> None:
+    """Keep the table only for documents the user picked and only when it is grounded; even out the rows."""
+    comp = answer.get("comparison")
+    allowed = ctx.get("doc_ids") or []
+    if not comp or len(allowed) < 2 or not answer["found_in_sources"]:
+        answer["comparison"] = None
+        return
+    cols = [c for c in comp.get("columns") or [] if c.get("doc_id") in allowed][:MAX_COMPARE_DOCS]
+    if len(cols) < 2:
+        answer["comparison"] = None
+        return
+    keep = [i for i, c in enumerate(comp["columns"]) if c in cols]
+    rows = []
+    for r in (comp.get("rows") or [])[:20]:
+        vals = list(r.get("values") or [])
+        vals = [str(vals[i]).strip()[:160] if i < len(vals) and str(vals[i]).strip() else "לא מצוין" for i in keep]
+        rows.append({"topic": str(r.get("topic", "")).strip()[:60], "values": vals})
+    answer["comparison"] = {"columns": [{"doc_id": c["doc_id"], "label": str(c.get("label") or c["doc_id"])[:60]} for c in cols],
+                            "rows": [r for r in rows if r["topic"]]}
+
+
+def _doc_titles(answer: dict) -> dict:
+    """Titles for the source chips, so the UI shows "חוזה מכר, נתניה" and not up_156114ac36."""
+    ids = {c["doc_id"] for c in answer["citations"] if c["doc_id"] not in ("deals", "cpi", "web")}
+    ids |= {c["doc_id"] for c in (answer.get("comparison") or {}).get("columns", [])}
+    if not ids:
+        return {}
+    with db.pool().connection() as conn:
+        return dict(conn.execute("SELECT id, title FROM documents WHERE id = ANY(%s)", (list(ids),)).fetchall())
 
 
 def _check_citations(answer: dict, ctx: dict, trace: dict) -> None:

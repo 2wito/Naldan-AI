@@ -38,6 +38,34 @@ def test_two_documents_are_searched_one_by_one(client):
     assert all(c["doc_id"] in ids for c in res["citations"])
 
 
+def test_comparison_comes_back_as_a_table_with_titles(client):
+    ids = ["lease_ahuza_120", "lease_kfar_saba"]
+    res = client.post("/api/chat", json={"question": "תשווה בין החוזים", "collection": "demo", "doc_ids": ids}).json()
+    comp = res["comparison"]
+    assert [c["doc_id"] for c in comp["columns"]] == ids
+    assert all(len(r["values"]) == 2 for r in comp["rows"])
+    assert set(res["doc_titles"]) >= set(ids)  # the UI shows titles, not ids
+    assert "lease_" not in res["answer"]
+
+
+def test_comparison_table_is_checked():
+    from app.agent import _check_comparison
+
+    ctx = {"doc_ids": ["a", "b"]}
+    ans = {"found_in_sources": True, "comparison": {
+        "columns": [{"doc_id": "a", "label": "א"}, {"doc_id": "x", "label": "made up"}, {"doc_id": "b", "label": "ב"}],
+        "rows": [{"topic": "מחיר", "values": ["1", "2", ""]}, {"topic": "", "values": ["z"]}]}}
+    _check_comparison(ans, ctx)
+    assert [c["doc_id"] for c in ans["comparison"]["columns"]] == ["a", "b"]  # a column for a document not picked is dropped
+    assert ans["comparison"]["rows"] == [{"topic": "מחיר", "values": ["1", "לא מצוין"]}]
+    ans = {"found_in_sources": True, "comparison": {"columns": [{"doc_id": "a", "label": "א"}], "rows": []}}
+    _check_comparison(ans, {"doc_ids": ["a"]})
+    assert ans["comparison"] is None  # one document is not a comparison
+    ans = {"found_in_sources": False, "comparison": {"columns": [{"doc_id": "a", "label": "א"}, {"doc_id": "b", "label": "ב"}], "rows": []}}
+    _check_comparison(ans, ctx)
+    assert ans["comparison"] is None  # no sources, no table
+
+
 def test_one_document_in_the_list_is_the_single_scope(client):
     res = client.post("/api/chat", json={"question": "מה הפיקדון?", "doc_ids": ["lease_ahuza_120"]}).json()
     assert res["trace"]["scope"]["doc_id"] == "lease_ahuza_120" and not res["trace"]["scope"]["doc_ids"]

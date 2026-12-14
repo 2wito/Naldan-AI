@@ -675,7 +675,16 @@ function hostOf(url) {
 const CONF = { high: "ביטחון גבוה", medium: "ביטחון בינוני", low: "ביטחון נמוך" };
 function renderAnswer(res, question) {
   const cls = res.blocked ? "blocked" : res.found_in_sources ? "" : "not-found";
-  const cites = res.citations
+  // One chip per source: many fields or quotes from the same document become one chip with its title.
+  const titles = res.doc_titles || {};
+  const short = (id) => { const t = titles[id] || id; return t.length > 34 ? t.slice(0, 33) + "…" : t; };
+  const seen = new Map();
+  for (const c of res.citations) {
+    const key = c.section === "fields" ? `${c.doc_id}|fields` : `${c.doc_id}|${c.section}`;
+    if (seen.has(key)) seen.get(key).quotes.push(c.quote);
+    else seen.set(key, { ...c, quotes: [c.quote] });
+  }
+  const cites = [...seen.values()]
     .map((c) =>
       c.doc_id === "deals"
         ? `<span class="tag">מקור: טבלת עסקאות (query_deals)</span>`
@@ -684,10 +693,18 @@ function renderAnswer(res, question) {
         : c.doc_id === "cpi"
         ? `<a class="tag cpi-tag" href="https://www.cbs.gov.il/he/Pages/default.aspx" target="_blank" rel="noopener" title="${esc(c.quote)}">מקור: מדד המחירים לצרכן, הלמ"ס (נתון חי)</a>`
         : c.section === "fields"
-        ? `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="fields" data-quote="${esc(c.quote)}" title="${esc(c.quote)}">שדות שחולצו: ${esc(c.doc_id)}</button>`
-        : `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="${esc(c.section)}" title="${esc(c.quote)}">${esc(c.doc_id)} §${esc(c.section)}</button>`
+        ? `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="fields" data-quote="${esc(c.quote)}" title="${esc(c.quotes.join("\n"))}">שדות: ${esc(short(c.doc_id))}${c.quotes.length > 1 ? ` <span class="num">(${c.quotes.length})</span>` : ""}</button>`
+        : `<button class="cite" data-doc="${esc(c.doc_id)}" data-section="${esc(c.section)}" title="${esc(c.quotes.join("\n"))}">${esc(short(c.doc_id))} §${esc(c.section)}</button>`
     )
     .join("");
+  const comp = res.comparison;
+  const table = comp && comp.columns && comp.columns.length > 1
+    ? `<div class="table-scroll compare-table-wrap"><table class="grid compare-table">
+        <thead><tr><th></th>${comp.columns.map((c) => `<th>${esc(c.label)}</th>`).join("")}</tr></thead>
+        <tbody>${comp.rows.map((r) => `<tr><th scope="row">${esc(r.topic)}</th>${r.values.map((v, i) =>
+          `<td class="${v === "לא מצוין" ? "missing" : ""}" data-label="${esc((comp.columns[i] || {}).label || "")}">${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody>
+      </table></div>`
+    : "";
   const tags = [];
   if (res.blocked) tags.push(`<span class="tag danger">נחסם לפני המודל</span>`);
   else tags.push(`<span class="tag">${CONF[res.confidence] || res.confidence}</span>`);
@@ -703,7 +720,7 @@ function renderAnswer(res, question) {
     if (wn && wn.missing.length) tags.push(`<span class="tag danger" title="המספרים האלה לא נמצאו בתוצאות החיפוש">מספרים שלא נמצאו במקורות: ${esc(wn.missing.join(", "))}</span>`);
     else if (wn && wn.found.length) tags.push(`<span class="tag good" title="${esc(wn.found.join(", "))}">כל המספרים נמצאו בתוצאות</span>`);
   }
-  const div = addMsg(`bot ${cls}`, `<div>${esc(res.answer)}</div><div class="meta">${cites}${tags.join("")}</div>`);
+  const div = addMsg(`bot ${cls}${table ? " has-table" : ""}`, `<div class="answer-text">${esc(res.answer)}</div>${table}<div class="meta">${cites}${tags.join("")}</div>`);
   $$(".cite", div).forEach((b) => b.addEventListener("click", () =>
     b.dataset.section === "fields" ? openFieldsCitation(b.dataset.doc, b.dataset.quote) : openChunk(b.dataset.doc, b.dataset.section)));
   const retry = $(".web-retry", div);

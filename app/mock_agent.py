@@ -329,6 +329,38 @@ def _final_answer(question: str, tool_msgs: list[str], scoped: bool) -> dict:
     return _answer(sent, [(doc["doc_id"], doc["section"], sent)], True, "high" if score >= 0.8 else "medium")
 
 
+COMPARE_WORDS = ("תשווה", "השווה", "השוואה", "ההבדל", "הבדלים", "compare", "difference")
+COMPARE_TOPICS = [("עיר וכתובת", ("רחוב", "כתובת", "עיר")), ("מחיר או שכר דירה", ("ש\"ח", "₪", "דמי שכירות", "מחיר", "תמורה")),
+                  ("פיקדון או ערבות", ("פיקדון", "ערבות", "בטוחה")), ("תקופה", ("תקופת", "חודשים", "שנים", "החל מ"))]
+
+
+def _compare_answer(question: str, tool_msgs: list[str], system: str) -> dict | None:
+    """Rule-based stand-in for a comparison: per topic, the first sentence in each document that names it.
+    Good enough to exercise the table end to end without keys; the real model reads and summarizes."""
+    if not any(w in question.lower() for w in COMPARE_WORDS):
+        return None
+    ids = re.findall(r"doc_id=([\w-]+)\)", system.split("הקשר:", 1)[-1])
+    docs = _parse_docs(tool_msgs)
+    by_doc = {i: [d for d in docs if d["doc_id"] == i] for i in ids}
+    if len([i for i in ids if by_doc[i]]) < 2:
+        return None
+    rows, cites = [], []
+    for topic, words in COMPARE_TOPICS:
+        vals = []
+        for i in ids:
+            hit = next(((d, s) for d in by_doc[i] for s in _split(d["body"])[1] if any(w in s for w in words)), None)
+            vals.append(hit[1][:120] if hit else "לא מצוין")
+            if hit:
+                cites.append((i, hit[0]["section"], hit[1][:120]))
+        rows.append({"topic": topic, "values": vals})
+    labels = re.findall(r'"([^"]+)" \(doc_id=([\w-]+)\)', system)
+    names = {i: t for t, i in labels}
+    out = _answer("השוואה לפי הקטעים שנשלפו מכל מסמך (מודל מדומה: המשפט הראשון שמזכיר כל נושא).",
+                  list(dict.fromkeys(cites)), True, "medium")
+    out["comparison"] = {"columns": [{"doc_id": i, "label": names.get(i, i)} for i in ids], "rows": rows}
+    return out
+
+
 def _answer(text, cites, found, confidence) -> dict:
     return {
         "answer": text,
@@ -353,7 +385,7 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
 
     if tools and not tool_msgs:
         calls = [{"id": "call_1", "name": "search_documents", "arguments": json.dumps({"query": question}, ensure_ascii=False)}]
-        if _index_intent(question):
+        if _index_intent(question) and not any(w in question for w in COMPARE_WORDS):
             keep = [w for w in hebrew.tokenize(question) if not ({w} | set(hebrew.expand([w]))) & INDEX_WORDS]
             term_query = " ".join(keep + ["תקופת השכירות החל מ"])
             calls.append({"id": "call_4", "name": "search_documents", "arguments": json.dumps({"query": term_query}, ensure_ascii=False)})
@@ -370,7 +402,11 @@ def mock_chat(messages: list[dict], tools: list[dict] | None) -> dict:
         return {"content": None, "tool_calls": calls, "usage": {"input": input_tokens, "output": out_tokens}, "estimated": True}
 
     called = {c["function"]["name"] for m in messages if m["role"] == "assistant" for c in m.get("tool_calls") or []}
-    if _index_intent(question):
+    compared = _compare_answer(question, tool_msgs, system)
+    if compared:
+        content = json.dumps(compared, ensure_ascii=False)
+        return {"content": content, "tool_calls": [], "usage": {"input": input_tokens, "output": count_tokens(content)}, "estimated": True}
+    if _index_intent(question) and not any(w in question for w in COMPARE_WORDS):
         facts = _linkage_facts(_parse_docs(tool_msgs))
         offered = tools and any(t["function"]["name"] == "index_amount" for t in tools)
         if offered and "index_amount" not in called and facts and facts["linked"] and facts["date"]:
