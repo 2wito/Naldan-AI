@@ -95,6 +95,30 @@ async function apiJson(method, path, body) {
   if (!res.ok) throw await failure(res);
   return res.json();
 }
+// Upload through XHR: fetch has no upload-progress events, XHR reports the bytes sent.
+function apiUpload(path, form, onSent) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api${path}`);
+    Object.entries(ID_HEADER).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onSent(e.loaded / e.total); };
+    xhr.upload.onload = () => onSent(1);
+    xhr.onload = async () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { resolve(JSON.parse(xhr.responseText)); }
+        catch { reject(new Error("תגובה לא צפויה מהשרת. ייתכן שפג תוקף ההתחברות: רעננו את הדף ונסו שוב.")); }
+        return;
+      }
+      const headers = new Headers();
+      const wait = xhr.getResponseHeader("Retry-After");
+      if (wait) headers.set("Retry-After", wait);
+      reject(await failure(new Response(xhr.responseText, { status: xhr.status, statusText: xhr.statusText || "שגיאה", headers })));
+    };
+    xhr.onerror = () => reject(new Error("החיבור לשרת נכשל. בדקו את החיבור לאינטרנט ונסו שוב."));
+    xhr.send(form);
+  });
+}
+
 async function apiSend(method, path, form) {
   const res = await fetch(`/api${path}`, { method, headers: ID_HEADER, body: form });
   if (!res.ok) throw await failure(res);
@@ -1232,13 +1256,60 @@ function uploadFiles(files) {
   return runUploads(folder, files.map((file) => ({
     label: file.name,
     tooBig: file.size > max,
-    send: () => {
+    image: /\.(jpe?g|png|tiff?|bmp)$/i.test(file.name),
+    send: (onSent) => {
       const form = new FormData();
       form.append("file", file);
       form.append("collection", folder);
-      return apiSend("POST", "/upload", form);
+      return apiUpload("/upload", form, onSent);
     },
   })));
+}
+
+// Progress bar for one upload. The first 30% is measured: the bytes the browser has sent. The server's
+// work (reading, OCR, fields, chunks, embeddings) reports no progress, so that part is an estimate that
+// eases toward 95% and only reaches 100% when the answer arrives.
+const UPLOAD_STAGES = [
+  [0, "מעלה את הקובץ"],
+  [30, "קורא את הקובץ"],
+  [45, "מחלץ שדות עם AI"],
+  [68, "מפרק לקטעים ויוצר embeddings"],
+  [88, "שומר במאגר"],
+];
+function uploadMeter(li, image) {
+  li.classList.add("busy");
+  li.insertAdjacentHTML("beforeend", `
+    <div class="up-row"><span class="st"></span><span class="up-pct" aria-hidden="true">0%</span></div>
+    <div class="up-bar" role="progressbar" aria-label="התקדמות ההעלאה" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>`);
+  const bar = $(".up-bar", li), fill = $(".up-bar i", li), pct = $(".up-pct", li), st = $(".st", li);
+  const stages = image ? [...UPLOAD_STAGES.slice(0, 2), [30, "מזהה טקסט בתמונה (OCR)"], ...UPLOAD_STAGES.slice(2)] : UPLOAD_STAGES;
+  const tau = image ? 9000 : 5000;   // ms; scans take longer because of OCR
+  let shown = 0, timer = null, started = 0;
+  const draw = (p) => {
+    shown = Math.max(shown, Math.min(100, p));
+    const n = Math.floor(shown);
+    fill.style.transform = `scaleX(${shown / 100})`;
+    pct.textContent = `${n}%`;
+    bar.setAttribute("aria-valuenow", String(n));
+    st.textContent = `${stages.filter(([at]) => n >= at).at(-1)[1]}…`;
+  };
+  draw(0);
+  return {
+    sent(frac) {
+      draw(frac * 30);
+      if (frac >= 1 && !timer) {
+        started = Date.now();
+        timer = setInterval(() => draw(30 + 65 * (1 - Math.exp(-(Date.now() - started) / tau))), 150);
+      }
+    },
+    finish(ok) {
+      clearInterval(timer);
+      li.classList.remove("busy");
+      if (!ok) { bar.remove(); pct.remove(); return; }
+      draw(100);
+      setTimeout(() => { bar.remove(); pct.remove(); }, 700);
+    },
+  };
 }
 
 async function runUploads(folder, items) {
@@ -1246,21 +1317,24 @@ async function runUploads(folder, items) {
   uploading = true;
   for (const item of items) {
     const li = document.createElement("li");
-    li.innerHTML = `<b>${esc(item.label)}</b><span class="st">קורא, מחלץ שדות ושומר במאגר…</span>`;
+    li.innerHTML = `<b>${esc(item.label)}</b>`;
     $("#upload-status").prepend(li);
     if (item.tooBig) {
       li.classList.add("err");
-      $(".st", li).textContent = `גדול מ-${limits.max_upload_mb}MB`;
+      li.insertAdjacentHTML("beforeend", `<span class="st">גדול מ-${limits.max_upload_mb}MB</span>`);
       continue;
     }
+    const meter = uploadMeter(li, item.image);
     try {
-      const res = await item.send();
+      const res = await item.send((frac) => meter.sent(frac));
+      meter.finish(true);
       const st = Object.fromEntries(res.processing.steps.map((x) => [x.step, x]));
       li.classList.add("ok");
       const ocrNote = st.ocr ? `OCR ${Math.round(st.ocr.avg_confidence * 100)}% · ` : "";
       $(".st", li).innerHTML = `${ocrNote}${num(`${st.extract.fields}`)} שדות (${num(`${st.extract.verified}`)} מאומתים) · ${num(`${st.chunk.chunks}`)} קטעים · ${num(fmt.usd(res.processing.total_cost_usd))} · ${num(fmt.ms(res.processing.total_ms))}`;
       li.addEventListener("click", () => showDoc(res.id));
     } catch (err) {
+      meter.finish(false);
       li.classList.add("err");
       $(".st", li).textContent = err.message;
     }

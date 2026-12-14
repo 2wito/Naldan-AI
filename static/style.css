@@ -573,6 +573,23 @@ table.grid td.best { font-weight: 700; color: var(--primary); }
 .upload-status li.ok .st { color: var(--ok); }
 .upload-status li.err { border-inline-start-color: var(--danger-dot); }
 .upload-status li.err .st { color: var(--danger); }
+/* Upload progress: measured while sending, estimated while the server works (see uploadMeter in app.js) */
+.upload-status .up-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.upload-status .up-pct { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 13px; color: var(--primary); direction: ltr; min-width: 4ch; text-align: left; }
+.upload-status .up-bar { position: relative; height: 6px; margin-top: 8px; border-radius: 980px; background: var(--fill-2); overflow: hidden; }
+.upload-status .up-bar i {
+  position: absolute; inset: 0; border-radius: inherit; background: var(--primary);
+  transform: scaleX(0); transform-origin: right; transition: transform 0.3s linear;
+}
+/* a soft sheen runs across the filled part while the server is still working */
+.upload-status li.busy .up-bar i::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  animation: up-sheen 1.4s linear infinite;
+}
+@keyframes up-sheen { from { transform: translateX(100%); } to { transform: translateX(-100%); } }
+.upload-status li.ok .up-bar i { background: var(--ok-dot); }
+.upload-status li.ok .up-pct { color: var(--ok); }
 .upload-quota { margin: 0 4px; font-size: 12px; color: var(--muted); }
 
 .docs-list { list-style: none; margin: 0; padding: 6px; border-radius: var(--r-lg); }
