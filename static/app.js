@@ -175,6 +175,7 @@ async function loadHeader() {
     explainWeb();
     $$('.faq-q[data-web]').forEach((c) => { c.hidden = !w.enabled; });
     const wc = document.querySelector('[data-how="web_cell"]');
+    $$('[data-how="web_chip"]').forEach((el) => { el.title = w.enabled ? "מוכן: רץ רק כשהמתג בצ'אט דלוק" : "לא פעיל כרגע"; el.classList.toggle("off", !w.enabled); });
     if (wc) wc.textContent = w.enabled ? `פעיל: ${w.server}, כלי ${w.tool}`
       : w.paused ? `מוכן ומושבת כרגע: ${w.server}, כלי ${w.tool}` : "לא מוגדר כרגע (אין מפתח בשרת)";
     fillHow(cfg);
@@ -225,6 +226,11 @@ async function fillHow(cfg) {
   set("db_cell", d.database && d.database.startsWith("Azure") ? `${dbWhere}. Flexible Server, Burstable B1ms, PostgreSQL 16` : "לא בשימוש כרגע: Docker מקומי");
   set("ocr_cell", d.ocr ? `פעיל${d.ocr_region ? `, ${regionName(d.ocr_region)}` : ""}. מודל prebuilt-read` : "לא מוגדר כאן: קבצים סרוקים נדחים");
   set("auth_cell", d.auth_required ? "פעיל: נדרשת התחברות" : "כבוי כרגע: האתר פתוח");
+  set("auth_state", d.auth_required ? "פעיל" : "כבוי: מקומי");
+  set("models_line", `${cfg.chat_model}, ${cfg.embedding_model}`);
+  set("ocr_where", d.ocr ? (regionName(d.ocr_region) || "פעיל") : "לא מוגדר כאן");
+  $$('[data-how="auth_state"]').forEach((el) => el.classList.toggle("off", !d.auth_required));
+  $$(".sys-ocr").forEach((el) => el.classList.toggle("off", !d.ocr));
 
   // Explain the split regions only when they actually differ.
   const note = $('[data-how="region_note"]');
