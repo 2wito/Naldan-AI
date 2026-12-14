@@ -1423,3 +1423,21 @@ dialog.mail-dialog { width: min(680px, 94vw); height: auto; max-height: 90dvh; }
   .docs-list.docs-list { grid-template-columns: 1fr; }
 }
 .docs-layout.doc-open .folder-sub, .docs-layout.doc-open .folder-tools { display: none; }
+
+/* ---------------------------------------------------------------- stop a question; peek at the chosen document */
+.send.stop { background: var(--ink); color: var(--surface); }
+.send.stop:hover { background: var(--danger, #FF3B30); color: #fff; }
+.send[hidden] { display: none; }
+.msg.stopped { color: var(--muted); font-style: italic; background: var(--fill-2); }
+.scope-doc-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.scope-doc-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.scope-doc-row select { flex: 1; min-width: 0; }
+.peek-btn {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border-radius: 999px; border: 0; cursor: pointer;
+  background: var(--primary-soft); color: var(--primary); font: 600 13px/1 inherit;
+}
+.peek-btn[hidden] { display: none; }
+.peek-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.peek-btn:hover { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+.peek-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }
+@container chathead (max-width: 420px) { .peek-btn span { display: none; } .peek-btn { padding: 7px 9px; } }

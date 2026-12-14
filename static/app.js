@@ -83,10 +83,10 @@ function rateLimitToast(detail, seconds) {
   limitTimer = setInterval(tick, 1000);
 }
 
-async function api(path, body) {
+async function api(path, body, signal) {
   const opts = body === undefined ? { headers: ID_HEADER }
     : { method: "POST", headers: { "Content-Type": "application/json", ...ID_HEADER }, body: JSON.stringify(body) };
-  const res = await fetch(`/api${path}`, opts);
+  const res = await fetch(`/api${path}`, { ...opts, signal });
   if (!res.ok) throw await failure(res);
   return res.json();
 }
@@ -326,11 +326,24 @@ function addMsg(cls, html) {
 }
 
 let busy = false;
+let asking = null;  // AbortController of the question in flight: "stop" drops it
+function stopAsk() {
+  if (!asking) return;
+  // Tell the server too, so the agent stops calling the model; then drop the request here.
+  api(`/chat/${asking.rid}/stop`, {}).catch(() => {});
+  asking.abort();
+}
+$("#stop-ask").addEventListener("click", stopAsk);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && asking && !document.querySelector("dialog[open]")) stopAsk(); });
+
 async function ask() {
   const q = $("#question").value.trim();
   if (!q || busy) return;
   busy = true;
-  $("#ask button").disabled = true;
+  asking = new AbortController();
+  asking.rid = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)).slice(0, 36);
+  $("#ask .send[type=submit]").hidden = true;
+  $("#stop-ask").hidden = false;
   $(".chat-col").classList.add("busy");  // spectrum glow while the model works
   addMsg("user", esc(q));
   $("#question").value = "";
@@ -346,19 +359,28 @@ async function ask() {
     collection: $("#scope-collection").value || null,
     doc_id: $("#scope-doc").value || null,
     session_id: session ? session.id : null,
+    request_id: asking.rid,
   };
   try {
-    const res = await api("/chat", body);
+    const res = await api("/chat", body, asking.signal);
     pending.remove();
     renderAnswer(res, q);
     renderHood(res.trace);
     if (res.session) setSession(res.session);
   } catch (e) {
-    pending.className = "msg bot blocked";
-    pending.textContent = `שגיאה: ${e.message}`;
+    if (e.name === "AbortError") {
+      pending.className = "msg bot stopped";
+      pending.textContent = "עצרתם את השאלה. היא לא נשמרה בהיסטוריה.";
+      if (!$("#question").value) { $("#question").value = q; growQuestion(); }  // easy to edit and ask again
+    } else {
+      pending.className = "msg bot blocked";
+      pending.textContent = `שגיאה: ${e.message}`;
+    }
   } finally {
     busy = false;
-    $("#ask button").disabled = false;
+    asking = null;
+    $("#stop-ask").hidden = true;
+    $("#ask .send[type=submit]").hidden = false;
     $(".chat-col").classList.remove("busy");
   }
 }
@@ -1427,6 +1449,7 @@ async function fillScopeDocs(collection, selectId) {
   sel.innerHTML = `<option value="">כל התיקייה</option>` + docs.map((d) =>
     `<option value="${esc(d.id)}">${esc(d.title)}</option>`).join("");
   sel.value = selectId || "";
+  $("#peek-doc").hidden = !sel.value;
   label.hidden = false;
   updateSamples();
 }
@@ -1439,7 +1462,16 @@ function updateSamples() {
 }
 
 $("#scope-collection").addEventListener("change", (e) => { fillScopeDocs(e.target.value); explainWeb(); });
-$("#scope-doc").addEventListener("change", updateSamples);
+$("#scope-doc").addEventListener("change", () => { updateSamples(); $("#peek-doc").hidden = !$("#scope-doc").value; });
+// Quick look at the chosen document, in the reader, without leaving the chat.
+$("#peek-doc").addEventListener("click", async () => {
+  const id = $("#scope-doc").value;
+  if (!id) return;
+  try {
+    const doc = await getDoc(id);
+    openReader(doc, doc.original ? "original" : "text");
+  } catch (err) { toast(err.message, "error"); }
+});
 
 async function askAbout(collection, docId) {
   await fillScopeFolders();

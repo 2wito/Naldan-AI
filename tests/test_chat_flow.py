@@ -175,3 +175,25 @@ def test_azure_rate_limit_gives_a_clear_answer_not_a_500(client, monkeypatch):
     monkeypatch.setattr(llm, "chat", busy)
     res = ask(client, "מה זמן התגובה לקריאה דחופה?")
     assert res["trace"]["rate_limited"] is True and "מגבלת" in res["answer"] and not res["found_in_sources"]
+
+
+def test_stop_before_the_model_is_called(client):
+    """'Stop' marks the question; the agent checks before each model call, and nothing is saved."""
+    import uuid
+    headers = {"X-Client-Id": "stop-test-" + uuid.uuid4().hex[:12]}
+    rid = uuid.uuid4().hex[:16]
+    assert client.post(f"/api/chat/{rid}/stop", json={}, headers=headers).json() == {"stopped": True}
+    res = client.post("/api/chat", json={"question": "מה הפיקדון בחוזה אחוזה 120?", "request_id": rid}, headers=headers).json()
+    assert res["cancelled"] is True and res["session"] is None
+    assert not any(s.get("type") == "llm" for s in res["trace"]["steps"])
+    assert client.get("/api/sessions", headers=headers).json()["sessions"] == []
+    # another user's "stop" with the same id does not touch this user's question
+    rid2 = uuid.uuid4().hex[:16]
+    client.post(f"/api/chat/{rid2}/stop", json={}, headers={"X-Client-Id": "someone-else-" + uuid.uuid4().hex[:10]})
+    res = client.post("/api/chat", json={"question": "מה הפיקדון בחוזה אחוזה 120?", "request_id": rid2}, headers=headers).json()
+    assert not res.get("cancelled") and res["session"]
+
+
+def test_stop_rejects_bad_ids(client):
+    assert client.post("/api/chat/x!y/stop", json={}).status_code in (404, 422)
+    assert client.post("/api/chat", json={"question": "שלום", "request_id": "<script>"}).status_code == 422

@@ -433,7 +433,9 @@ def _blocked(question: str, patterns: list[str], trace: dict) -> dict:
 
 
 def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_k: int = 5, defenses: bool = True,
-             collection: str | None = None, doc_id: str | None = None, web: bool = False) -> dict:
+             collection: str | None = None, doc_id: str | None = None, web: bool = False,
+             should_stop=None) -> dict:
+    """should_stop: called before every model call; True (the user pressed "stop") ends the run there."""
     t_start = time.perf_counter()
     web = web and settings.web_search_enabled
     trace = {
@@ -491,6 +493,12 @@ def run_chat(question: str, mode: str = "hybrid", temperature: float = 0.2, top_
         require_tool = step == 1 or (came_back_empty and tools is not None)
         if force_web:
             tools, require_tool, force_web = [WEB_TOOL], "web_search", False
+        if should_stop and should_stop():
+            trace["cancelled"] = True
+            trace["messages"] = messages
+            trace["totals"] = _totals(tok, lat, t_start, estimated)
+            return {"answer": "", "citations": [], "found_in_sources": False, "confidence": "low", "blocked": False,
+                    "cancelled": True, "trace": trace}
         t = time.perf_counter()
         try:
             resp = llm.chat(messages, tools, ANSWER_FORMAT, temperature, require_tool=require_tool)

@@ -182,12 +182,36 @@ class ChatRequest(BaseModel):
     doc_id: str | None = Field(None, max_length=40)
     web: bool = False  # offer the web_search tool (MCP); ignored if the server has no key
     session_id: str | None = Field(None, max_length=40)  # continue this chat; empty = a new chat
+    request_id: str | None = Field(None, pattern=r"^[A-Za-z0-9-]{8,40}$")  # lets "stop" find this question
+
+
+# "Stop" in the chat: the browser drops the request and tells the server which question it was.
+# The agent checks before each model call, so a stopped question stops spending; its answer is not kept.
+# One worker, so a dict is enough; entries are dropped after 10 minutes.
+_stopped: dict[str, float] = {}
+
+
+def _stop_key(request: Request, rid: str) -> str:
+    return f"{user_key(request)}|{rid}"
+
+
+def _is_stopped(key: str) -> bool:
+    return key in _stopped
 
 
 @api.post("/chat", dependencies=[limits("chat_minute", "chat_day", "chat_site_day")])
 def chat(req: ChatRequest, request: Request):
+    key = _stop_key(request, req.request_id) if req.request_id else None
     res = run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses,
-                   collection=req.collection or None, doc_id=req.doc_id or None, web=req.web)
+                   collection=req.collection or None, doc_id=req.doc_id or None, web=req.web,
+                   should_stop=(lambda: _is_stopped(key)) if key else None)
+    if key and (res.get("cancelled") or _is_stopped(key)):
+        _stopped.pop(key, None)
+        tr = res.get("trace") or {}
+        logbook.event("chat.cancelled", details={
+            "model_calls": sum(1 for s in tr.get("steps") or [] if s.get("type") == "llm"),
+            "cost_usd": (tr.get("totals") or {}).get("cost_usd")})
+        return {**res, "cancelled": True, "session": None}
     log_chat(res, req)
     try:  # history must never break the answer itself
         res["session"] = history.save_turn(user_key(request), req.session_id, req.question, res)
@@ -198,6 +222,18 @@ def chat(req: ChatRequest, request: Request):
         logbook.event("history.failed", type(e).__name__, details=logbook.exception_details(e))
         res["session"] = None
     return res
+
+
+@api.post("/chat/{rid}/stop")
+def chat_stop(rid: str, request: Request):
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,40}", rid):
+        raise HTTPException(status_code=422, detail="מזהה לא תקין")
+    now = time.time()
+    for k in [k for k, t in _stopped.items() if now - t > 600]:
+        _stopped.pop(k, None)
+    if len(_stopped) < 10000:
+        _stopped[_stop_key(request, rid)] = now
+    return {"stopped": True}
 
 
 def log_chat(res: dict, req: "ChatRequest") -> None:
