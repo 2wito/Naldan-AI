@@ -1538,3 +1538,14 @@ dialog.mail-dialog { width: min(680px, 94vw); height: auto; max-height: 90dvh; }
   .compare-table tbody th { color: var(--ink); font-weight: 700; white-space: normal; }
   .compare-table td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); font-style: normal; }
 }
+
+/* Explanation tables on a phone: one block per row, each cell under its column name. */
+@media (max-width: 640px) {
+  .ex-table thead { display: none; }
+  .ex-table, .ex-table tbody, .ex-table tr, .ex-table td { display: block; width: auto; }
+  .ex-table tr { padding: 10px 12px; border-bottom: 1px solid var(--sep); }
+  .ex-table td { padding: 3px 0; border: 0; }
+  .ex-table td:first-child { font-size: 15px; white-space: normal; }
+  .ex-table td[data-label]:not(:first-child)::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
+  .ex-table td:empty { display: none; }
+}

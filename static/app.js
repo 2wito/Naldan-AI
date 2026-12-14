@@ -1763,3 +1763,9 @@ $$(".try-q").forEach((b) => b.addEventListener("click", () => {
   $("#search-form").requestSubmit();
   $("#search-q").scrollIntoView({ behavior: "smooth", block: "center" });
 }));
+
+// Explanation tables: give every cell its column name, so a phone can stack the rows.
+$$(".ex-table").forEach((t) => {
+  const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+  t.querySelectorAll("tbody tr").forEach((tr) => [...tr.children].forEach((td, i) => { if (heads[i]) td.dataset.label = heads[i]; }));
+});
