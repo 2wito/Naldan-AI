@@ -221,6 +221,57 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 
 **מגבלות באתר הפתוח:** עד 5MB לקובץ, עד 30 קבצים שהועלו בסך הכול, עד 20 תיקיות. "מסמכי דוגמה" לקריאה בלבד, וה-Evals רצים רק עליה. קבצים שהועלו נשמרים במלואם ב-DB, אז אל תעלו מסמכים עם פרטים אישיים אמיתיים כל עוד האתר פתוח בלי התחברות.
 
+## הגבלת קצב והגנה מפני הצפות (Rate limiting)
+
+כל שאלה, העלאה ו-Eval עולים כסף (מודל, embeddings, OCR), ול-App Service F1 יש מכסה של 60 דקות CPU ביום. לולאה של בקשות יכולה לשרוף את שניהם ("denial of wallet"). הקוד ב-[app/ratelimit.py](app/ratelimit.py).
+
+**איך זה עובד:**
+- **שכבה חיצונית (middleware):** כל `/api` מוגבל ל-120 בקשות בדקה למשתמש. `/api/health`, שהוא ציבורי, מוגבל ל-60 בדקה לכל IP. הצפה נעצרת כאן, לפני הלוגים, ה-DB והמודל (בערך 3-15ms לבקשה שנחסמת).
+- **לכל פעולה יקרה מדיניות משלה:**
+
+| מדיניות | מגבלה | על מה |
+|---|---|---|
+| `chat_minute` / `chat_day` | 10 בדקה, 150 ביום | שאלות בצ'אט, לכל משתמש |
+| `chat_site_day` | 2,000 ביום | כל האתר יחד: תקרת עלות |
+| `ingest` | 10 בשעה | העלאת קבצים וקבצי דוגמה |
+| `summary` | 10 בשעה | סיכום שיחה ושליחה במייל |
+| `evals` | 3 בשעה | הרצת Evals |
+| `light` | 30 בדקה | השוואת חיפוש וטוקנים |
+
+- **מזהה:** המשתמש המחובר (Easy Auth). בלי התחברות: ה-IP. רק הכניסה האחרונה ב-`X-Forwarded-For` נחשבת, כי את הקודמות הלקוח יכול לזייף. `X-Client-Id` לא משמש, כי הדפדפן בוחר אותו.
+- **אלגוריתמים (שניהם sliding window):**
+  - **Sliding log:** sorted set ב-Redis עם סקריפט Lua אטומי ([app/lua/sliding_log.lua](app/lua/sliding_log.lua)). מדויק, למגבלות הנמוכות והיקרות.
+  - **Sliding window counter:** שני חלונות קבועים עם שקלול, O(1) זיכרון ([app/lua/sliding_counter.lua](app/lua/sliding_counter.lua)). למגבלות הגבוהות.
+  - השעה נלקחת מ-`TIME` של Redis, כך שאין בעיה של שעונים שונים בין workers.
+- **Backend:** בלי `REDIS_URL`, המונים נשמרים בזיכרון. זה מדויק עם worker אחד, כמו ב-F1. עם `REDIS_URL` המונים משותפים לכל ה-workers וה-instances.
+- **כש-Redis לא עונה:** timeout של 200ms, ואחריו circuit breaker שמדלג על Redis ל-30 שניות. בינתיים:
+  - הפעולות היקרות עוברות למגביל בזיכרון (`RATE_LIMIT_FAIL_MODE=local`, ברירת המחדל), או `open` / `closed` (503).
+  - המגבלה הכללית תמיד fail-open.
+- **התשובה:** `429` עם `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` ו-`RateLimit-Policy`, והודעה בעברית. גם תשובות 200 נושאות את כותרות `RateLimit-*`. בממשק מופיעה הודעה עם ספירה לאחור.
+- **לוגים:** קטגוריה `ratelimit` בטאב הלוגים. חסימה נרשמת פעם אחת לכל 10 שניות לכל משתמש, עם מספר החסימות שלא נרשמו, כדי שהצפה לא תציף גם את הלוגים.
+
+**הרצה ובדיקה מקומית:**
+```powershell
+docker compose up -d db redis
+```
+```powershell
+$env:REDIS_URL="redis://localhost:6380/0"; .\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --no-proxy-headers
+```
+```powershell
+.\.venv\Scripts\python scripts\flood.py --n 150
+```
+- `flood.py` עובד רק מול localhost. עם `--spoof` הוא שולח `X-Forwarded-For` אקראי, כדי להראות שזה לא עוקף את המגבלה.
+- את uvicorn מריצים עם `--no-proxy-headers`: כברירת מחדל uvicorn סומך על `X-Forwarded-For` מ-127.0.0.1, ואז זיוף היה עובד מקומית.
+- הבדיקות ב-[tests/test_ratelimit.py](tests/test_ratelimit.py) וב-[tests/test_ratelimit_api.py](tests/test_ratelimit_api.py) כוללות אטומיות תחת 50 threads ושני "workers" שחולקים Redis. בדיקות ה-Redis רצות מול Redis אמיתי, ונדלגות אם הוא לא רץ.
+
+**משתני סביבה:** `RATE_LIMIT_ENABLED`, `REDIS_URL`, `RATE_LIMIT_FAIL_MODE`, `RATE_LIMIT_<POLICY>=limit/seconds` (למשל `RATE_LIMIT_CHAT_MINUTE=20/60`), `TRUST_PROXY`. הפירוט ב-[.env.example](.env.example).
+
+**בענן היום:** backend בזיכרון (F1, worker אחד), בלי משאב חדש.
+
+**השלבים הבאים, כל אחד באישור:**
+- **Redis מנוהל:** Azure Cache for Redis, כשיש יותר מ-worker אחד. מגדירים `REDIS_URL` עם `rediss://` בהגדרות האפליקציה.
+- **Azure Front Door Standard עם WAF:** חוקי rate limit בקצה, לפני שהתעבורה מגיעה לשרת, ונעילת המקור ל-Front Door. ההגנה החינמית של Azure מפני DDoS ברשת (L3/L4) כבר פועלת על App Service.
+
 ## מגבלות ומה הייתי מוסיף בפרודקשן
 
 - **הרשאות:** RBAC ו-Row-Level Security ב-Postgres, כך שכל משתמש רואה רק את המסמכים של הנכסים שלו.
@@ -238,10 +289,11 @@ python scripts/generate_deals.py    # יצירה מחדש של deals.csv (seed �
 ```
 app/        main.py, config.py, llm.py, mock_agent.py, hebrew.py, chunking.py, db.py,
             retrieval.py, agent.py, security.py, tokens.py, evals.py, ingest.py,
-            parsing.py (קריאת קבצים), ocr.py (OCR לסריקות), extraction.py (חילוץ שדות)
+            parsing.py (קריאת קבצים), ocr.py (OCR לסריקות), extraction.py (חילוץ שדות),
+            ratelimit.py + lua/ (הגבלת קצב: sliding window בזיכרון או ב-Redis)
 static/     index.html, app.js, style.css
 data/       docs/*.md, deals.csv, golden_set.json, samples/ (קבצים לדוגמה להעלאה)
-scripts/    generate_deals.py, make_samples.py
-tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB), upload (DB), ocr (שירות מדומה)
+scripts/    generate_deals.py, make_samples.py, qa_api.py (בדיקות API), flood.py (הצפה מקומית לבדיקת 429)
+tests/      hebrew, chunking, rrf, security, evals, retrieval (DB), chat flow (DB), upload (DB), ocr (שירות מדומה), ratelimit (Redis אמיתי)
 deploy/     azure-deploy.ps1, setup-github-deploy.ps1, setup-ocr.ps1
 ```

@@ -813,6 +813,9 @@ dialog .meta { display: flex; flex-wrap: wrap; gap: 6px; }
 }
 .dark .toast { background: rgb(58 58 60 / 0.95); }
 .toast.error { background: rgb(215 0 21 / 0.94); }
+.toast.limit { background: rgb(176 96 0 / 0.95); display: grid; gap: 2px; }
+.toast.limit strong { font-weight: 600; }
+.toast.limit .limit-wait { font-variant-numeric: tabular-nums; opacity: 0.92; }
 .toast.out { opacity: 0; transform: translateY(8px); transition: opacity 0.3s, transform 0.3s; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 

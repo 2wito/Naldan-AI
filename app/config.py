@@ -52,6 +52,9 @@ class Settings:
     # On when a key is set; WEB_SEARCH_ON=false pauses it. Each chat still searches the web only
     # when the user turns the toggle on (ChatRequest.web).
     web_search_on: bool = os.getenv("WEB_SEARCH_ON", "true").lower() == "true"
+    # Rate limiting (app/ratelimit.py reads its own variables: RATE_LIMIT_*, REDIS_URL).
+    # Client IP from X-Forwarded-For only behind App Service, where the platform front end sets it.
+    trust_proxy: bool = os.getenv("TRUST_PROXY", "true" if os.getenv("WEBSITE_SITE_NAME") else "false").lower() == "true"
 
     @property
     def web_search_configured(self) -> bool:

@@ -3,9 +3,14 @@
 Usage:  python scripts/qa_api.py [base_url]      (default http://localhost:8000)
 Creates and deletes its own folder ("qa-run"); touches nothing else.
 Prints one line per check and exits 1 if any check fails.
+
+The server rate-limits (app/ratelimit.py). The sweep waits out short 429s (chat: one minute), but it sends
+more than 10 uploads, the hourly "ingest" limit. For a full local run, raise that limit on the server:
+  $env:RATE_LIMIT_INGEST="100/3600"; python -m uvicorn app.main:app --port 8000 --no-proxy-headers
 """
 import io
 import sys
+import time
 import zipfile
 
 import httpx
@@ -13,7 +18,23 @@ import httpx
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000").rstrip("/")
 API = BASE + "/api"
 FOLDER = "qa-run"
-c = httpx.Client(timeout=180)
+class PatientClient(httpx.Client):
+    """The server rate-limits (429 + Retry-After). The sweep waits and retries instead of failing."""
+    waited = 0
+
+    def request(self, *a, **kw):
+        for _ in range(4):
+            r = super().request(*a, **kw)
+            wait = int(r.headers.get("Retry-After") or 0)
+            if r.status_code != 429 or not 0 < wait <= 65:
+                return r
+            print(f"  (429 from {r.json().get('policy')}: waiting {wait}s)")
+            PatientClient.waited += wait
+            time.sleep(wait)
+        return r
+
+
+c = PatientClient(timeout=180)
 results: list[tuple[bool, str]] = []
 
 
@@ -51,7 +72,13 @@ check("health ok", status(r, 200) and r.json().get("status") == "ok", r.text[:12
 r = c.get(API + "/config")
 cfg = r.json() if r.status_code == 200 else {}
 check("config has provider/models/deployment", {"provider", "chat_model", "deployment"} <= set(cfg), str(cfg)[:150])
-check("config leaks no secrets", not any(k in r.text.lower() for k in ("api_key", "password", "postgresql://")), "")
+check("config leaks no secrets", not any(k in r.text.lower() for k in ("api_key", "password", "postgresql://", "redis://", "rediss://")), "")
+rl = cfg.get("rate_limits", {})
+check("rate limits: config lists the policies", {"chat_minute", "global", "public"} <= {p["name"] for p in rl.get("policies", [])}, str(rl)[:150])
+if rl.get("enabled"):
+    check("rate limits: RateLimit-* headers on a response", {"ratelimit-limit", "ratelimit-remaining", "ratelimit-reset"} <= set(r.headers), str(dict(r.headers))[:200])
+    h = c.get(API + "/health").headers
+    check("rate limits: /api/health has its own policy", h.get("ratelimit-policy", "").endswith(";w=60"), str(dict(h))[:200])
 r = c.get(BASE + "/")
 check("index served", status(r, 200) and "Nadlan Copilot" in r.text)
 check("index has no external font request", "fonts.googleapis" not in r.text)
@@ -222,5 +249,5 @@ check("folder: delete with its documents", status(r, 200) and r.json().get("docu
 check("cleanup: no qa documents left", not any(d.get("collection") == FOLDER for d in c.get(API + "/documents").json()))
 
 failed = [n for ok, n in results if not ok]
-print(f"\n{len(results) - len(failed)}/{len(results)} passed")
+print(f"\n{len(results) - len(failed)}/{len(results)} passed" + (f" (waited {PatientClient.waited}s for rate limits)" if PatientClient.waited else ""))
 sys.exit(1 if failed else 0)

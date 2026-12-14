@@ -12,11 +12,12 @@ from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Requ
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import db, history, logbook, mailer, mcp_web
+from app import db, history, logbook, mailer, mcp_web, ratelimit
 from app.agent import run_chat
 from app.config import DOCS_DIR, ROOT, deployment_info, settings
 from app.ingest import SEED_COLLECTION, UploadError, ensure_ingested, ingest_upload
@@ -88,6 +89,41 @@ def require_user(request: Request) -> str | None:
     return user
 
 
+# --- Rate limiting (app/ratelimit.py) -------------------------------------------
+def rate_identity(request: Request) -> str:
+    """Who a limit counts against: the signed-in user, else the calling IP. Never X-Client-Id:
+    the browser chooses it, so a script could pick a new one for every request."""
+    if settings.require_auth:
+        pid = request.headers.get("X-MS-CLIENT-PRINCIPAL-ID") or request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME")
+        if pid:
+            return "user:" + pid
+    return "ip:" + ratelimit.client_ip(request, settings.trust_proxy)
+
+
+class RateLimited(Exception):
+    def __init__(self, decision: ratelimit.Decision):
+        self.decision = decision
+
+
+def _refusal_response(d: ratelimit.Decision) -> JSONResponse:
+    rl = ratelimit.limiter()
+    return JSONResponse(ratelimit.refusal_body(d, rl.policies[d.policy]), status_code=d.status,
+                        headers=ratelimit.headers(d))
+
+
+def limits(*names: str):
+    """Route dependency: apply these policies (shortest window first) to the caller."""
+    def check(request: Request):
+        refusal, tightest = ratelimit.limiter().check(names, rate_identity(request))
+        if refusal:
+            request.state.ratelimited = True
+            raise RateLimited(refusal)
+        prev = getattr(request.state, "rl_tightest", None)
+        if tightest and (prev is None or tightest.remaining <= prev.remaining):
+            request.state.rl_tightest = tightest  # the headers report the limit closest to running out
+    return Depends(check)
+
+
 public = APIRouter(prefix="/api")
 api = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
 
@@ -130,6 +166,7 @@ def config():
                        "server": mcp_web.server_host(), "tool": settings.web_mcp_tool,
                        "domains": mcp_web.PREFERRED_DOMAINS},
         "mail": {"enabled": mailer.configured(), "via": mailer.backend()},
+        "rate_limits": ratelimit.limiter().describe(),
         "deployment": deployment_info(),
     }
 
@@ -147,7 +184,7 @@ class ChatRequest(BaseModel):
     session_id: str | None = Field(None, max_length=40)  # continue this chat; empty = a new chat
 
 
-@api.post("/chat")
+@api.post("/chat", dependencies=[limits("chat_minute", "chat_day", "chat_site_day")])
 def chat(req: ChatRequest, request: Request):
     res = run_chat(req.question, req.mode, req.temperature, req.top_k, req.defenses,
                    collection=req.collection or None, doc_id=req.doc_id or None, web=req.web)
@@ -252,7 +289,7 @@ def session_delete(session_id: str, request: Request):
     return {"deleted": session_id}
 
 
-@api.post("/sessions/{session_id}/summary")
+@api.post("/sessions/{session_id}/summary", dependencies=[limits("summary")])
 def session_summary(session_id: str, request: Request):
     s = history.summary(user_key(request), session_id)
     if not s:
@@ -264,7 +301,7 @@ class EmailRequest(BaseModel):
     to: str = Field(min_length=3, max_length=254)
 
 
-@api.post("/sessions/{session_id}/email")
+@api.post("/sessions/{session_id}/email", dependencies=[limits("summary")])
 def session_email(session_id: str, req: EmailRequest, request: Request):
     """The agent summarises the chat and sends a copy to the address the user typed."""
     to = req.to.strip()
@@ -312,7 +349,7 @@ class SearchRequest(BaseModel):
     top_k: int = Field(5, ge=1, le=10)
 
 
-@api.post("/search")
+@api.post("/search", dependencies=[limits("light")])
 def search_compare(req: SearchRequest):
     return {"query": req.query, "results": {m: search(req.query, m, req.top_k) for m in req.modes}}
 
@@ -321,7 +358,7 @@ class TokensRequest(BaseModel):
     texts: list[str] = Field(min_length=1, max_length=10)
 
 
-@api.post("/tokens")
+@api.post("/tokens", dependencies=[limits("light")])
 def tokens(req: TokensRequest):
     out = []
     for text in req.texts:
@@ -340,7 +377,7 @@ class EvalsRequest(BaseModel):
     top_k: int = Field(5, ge=1, le=10)
 
 
-@api.post("/evals")
+@api.post("/evals", dependencies=[limits("evals")])
 def evals(req: EvalsRequest):
     from app.evals import run_evals
 
@@ -556,7 +593,7 @@ def delete_collection(name: str):
     return {"deleted": name, "documents": len(docs)}
 
 
-@api.post("/upload")
+@api.post("/upload", dependencies=[limits("ingest")])
 def upload(file: UploadFile = File(...), collection: str = Form(...)):
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     filename = (file.filename or "upload").replace("\\", "/").rsplit("/", 1)[-1][:120]
@@ -614,7 +651,7 @@ def list_samples():
     return {"folder": SAMPLE_FOLDER, "files": out, "ocr": ocr_available()}
 
 
-@api.post("/samples/{name}")
+@api.post("/samples/{name}", dependencies=[limits("ingest")])
 def ingest_sample(name: str, req: CollectionRequest):
     if name not in SAMPLES:  # whitelist: never build a path from user input
         raise HTTPException(404, "קובץ הדוגמה לא נמצא")
@@ -641,6 +678,11 @@ def _user_tag(request: Request) -> str:
 async def remember_http_error(request: Request, exc: StarletteHTTPException):
     request.state.error_detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
     return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RateLimited)
+async def rate_limited(request: Request, exc: RateLimited):
+    return _refusal_response(exc.decision)
 
 
 @app.exception_handler(RequestValidationError)
@@ -672,7 +714,8 @@ async def log_requests(request: Request, call_next):
                             headers={"X-Request-ID": rid})
     ms = (time.perf_counter() - t) * 1000
     response.headers["X-Request-ID"] = rid
-    if (request.method, path) in QUIET:
+    if (request.method, path) in QUIET or getattr(request.state, "ratelimited", False):
+        return response  # 429s are logged by the limiter, at most once per 10 s per user
         return response
     status = response.status_code
     msg = f"{request.method} {path} → {status}"
@@ -699,6 +742,28 @@ async def revalidate_frontend(request: Request, call_next):
     if not request.url.path.startswith("/api/") and "cache-control" not in response.headers:
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+@app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    """Outermost layer: a flood is refused here, before logging, the DB or the model.
+    /api/health is public: limited per IP. Everything else under /api: per user (or IP)."""
+    path = request.url.path
+    rl = ratelimit.limiter()
+    if not rl.enabled or not path.startswith("/api/"):
+        return await call_next(request)
+    if path == "/api/health":
+        policy, identity = "public", "ip:" + ratelimit.client_ip(request, settings.trust_proxy)
+    else:
+        policy, identity = "global", rate_identity(request)
+    refusal, tightest = await run_in_threadpool(rl.check, (policy,), identity)
+    if refusal:
+        return _refusal_response(refusal)
+    request.state.rl_tightest = tightest
+    response = await call_next(request)
+    if "RateLimit-Limit" not in response.headers:
+        response.headers.update(ratelimit.headers(getattr(request.state, "rl_tightest", None)))
+    return response
+
 
 STATIC_DIR = ROOT / "static"
 

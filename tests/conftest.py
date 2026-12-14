@@ -29,3 +29,12 @@ def pytest_sessionfinish(session, exitstatus):
     from app import db
 
     db.close_pool()  # avoid "couldn't stop thread" warnings at exit
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limiter():
+    """Every test starts with empty counters (in memory, default limits), whatever REDIS_URL says."""
+    from app import ratelimit
+
+    ratelimit.use(ratelimit.Limiter(enabled=True))
+    yield

@@ -18,6 +18,7 @@ const num = (s) => `<span class="num">${s}</span>`;
 
 // Short, non-blocking messages instead of alert().
 function toast(message, kind = "info") {
+  if (limitToast?.isConnected && message === limitDetail) return; // the countdown already says it
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
   el.setAttribute("role", kind === "error" ? "alert" : "status");
@@ -36,33 +37,67 @@ const CLIENT_ID = (() => {
 })();
 const ID_HEADER = { "X-Client-Id": CLIENT_ID };
 
+// ---------------------------------------------------------------- errors and 429
+// The server refuses too many requests with 429 + Retry-After (app/ratelimit.py). One toast counts down
+// until the user can try again; an identical error toast from the caller is skipped.
+let limitToast = null;
+let limitDetail = "";
+let limitTimer = null;
+
+async function failure(res) {
+  let detail = res.statusText;
+  try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep statusText */ }
+  const wait = Number(res.headers.get("Retry-After")) || 0;
+  if (res.status === 429 || (res.status === 503 && wait)) rateLimitToast(detail, wait);
+  const err = new Error(detail);
+  err.status = res.status;
+  err.retryAfter = wait;
+  return err;
+}
+
+function rateLimitToast(detail, seconds) {
+  clearInterval(limitTimer);
+  limitToast?.remove();
+  limitDetail = detail;
+  const reason = detail.replace(/\s*נסו שוב בעוד.*$/, "");
+  const el = document.createElement("div");
+  el.className = "toast limit";
+  el.setAttribute("role", "status");
+  el.innerHTML = `<strong></strong><span class="limit-wait"></span>`;
+  el.querySelector("strong").textContent = reason;
+  $("#toasts").appendChild(el);
+  limitToast = el;
+  const end = Date.now() + seconds * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, "0");
+    el.querySelector(".limit-wait").textContent = left > 0
+      ? `אפשר לנסות שוב בעוד ${left >= 60 ? `${mm}:${ss} דקות` : `${left} שניות`}`
+      : "אפשר לנסות שוב עכשיו";
+    if (left === 0) {
+      clearInterval(limitTimer);
+      setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 2500);
+    }
+  };
+  tick();
+  limitTimer = setInterval(tick, 1000);
+}
+
 async function api(path, body) {
   const opts = body === undefined ? { headers: ID_HEADER }
     : { method: "POST", headers: { "Content-Type": "application/json", ...ID_HEADER }, body: JSON.stringify(body) };
   const res = await fetch(`/api${path}`, opts);
-  if (!res.ok) {
-    let detail = res.statusText;
-    try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep statusText */ }
-    throw new Error(detail);
-  }
+  if (!res.ok) throw await failure(res);
   return res.json();
 }
 async function apiJson(method, path, body) {
   const res = await fetch(`/api${path}`, { method, headers: { "Content-Type": "application/json", ...ID_HEADER }, body: JSON.stringify(body) });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep */ }
-    throw new Error(detail);
-  }
+  if (!res.ok) throw await failure(res);
   return res.json();
 }
 async function apiSend(method, path, form) {
   const res = await fetch(`/api${path}`, { method, headers: ID_HEADER, body: form });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try { const d = (await res.json()).detail; detail = typeof d === "string" ? d : JSON.stringify(d); } catch { /* keep */ }
-    throw new Error(detail);
-  }
+  if (!res.ok) throw await failure(res);
   return res.json();
 }
 

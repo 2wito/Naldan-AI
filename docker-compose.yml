@@ -16,5 +16,19 @@ services:
       timeout: 3s
       retries: 20
 
+  # Optional: shared store for the rate limiter (app/ratelimit.py). Set REDIS_URL=redis://localhost:6380/0
+  # to use it; without REDIS_URL the limiter keeps its counters in memory. Tests use database 15.
+  redis:
+    image: redis:7-alpine
+    container_name: nadlan-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
 volumes:
   nadlan_pgdata:

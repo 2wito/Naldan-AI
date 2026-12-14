@@ -34,9 +34,15 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U nadlan" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:  # the rate limiter's Redis backend is tested against a real Redis
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       # Mock provider (no Azure keys in CI): tests are deterministic and free.
       DATABASE_URL: postgresql://nadlan:ci_only@localhost:5432/nadlan
+      REDIS_TEST_URL: redis://localhost:6380/15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
